@@ -110,7 +110,7 @@ void moveCascadeTo(double target, int timeoutMs = 2000);
 constexpr double GRAB_LIFT_IN = 3;
 
 constexpr float HS_AXLE_DIAMETER = 0.8f; 
-constexpr float CASCADE_TRAVEL_SCALE = 2.355f;//adjst this for new one
+constexpr float CASCADE_TRAVEL_SCALE = 2.906f; // was 2.355; x1.234 from measured heights (7.8->9, 15.13->19.5, 18.57->22.5)
 constexpr float INCHES_PER_DEGREE = (HS_AXLE_DIAMETER * 3.14159f) / 360.0f * CASCADE_TRAVEL_SCALE;
 
 float getCascadeInches();

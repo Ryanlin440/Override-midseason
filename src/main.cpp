@@ -51,7 +51,7 @@ lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, lem
 
 pros::MotorGroup cascade ({-16, 15}, pros::v5::MotorGears::blue);//2 11w
 pros::Rotation cascade_sensor(-3);
-lemlib::PID cascade_pid(48.7,4,389,0); // old (5,0,20) per degree, scaled to per inch
+lemlib::PID cascade_pid(39.5,3.24,315,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
 float getCascadeInches() {
     return (cascade_sensor.get_position() / 100.0f) * INCHES_PER_DEGREE;
 }
