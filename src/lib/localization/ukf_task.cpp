@@ -76,6 +76,10 @@ void startUkf() {
         loc::RawInputs prev;
         bool havePrev = false;
         int loops = 0, usedRecently = 0;
+        // PROS terminal report: what the distance sensors did since the last line
+        int termUsed = 0, termGated = 0, termMoving = 0, termOffered = 0;
+        double termDx = 0, termDy = 0, termDh = 0, termMaxSpeed = 0;
+        std::uint32_t termLastMs = pros::millis(), lastFastMs = 0;
         std::uint32_t wake = pros::millis();
         while (true) {
             pros::Task::delay_until(&wake, cfg.loopMs);
@@ -130,6 +134,10 @@ void startUkf() {
                 // Keep LemLib's turn count (its heading isn't wrapped to 0-360).
                 double theta = lem.theta + wrap180(localizer.headingDeg() - lem.theta);
                 chassis.setPose(localizer.x(), localizer.y(), theta);
+                // how far the distance sensors moved the pose this step (vs odometry alone)
+                termDx += localizer.x() - expectX;
+                termDy += localizer.y() - expectY;
+                termDh += wrap180(theta - expectH);
                 written = {(float)localizer.x(), (float)localizer.y(), (float)theta};
                 if (localizer.report().recovered) event = "lost recovery";
             }
@@ -140,6 +148,33 @@ void startUkf() {
             }
 
             usedRecently += localizer.report().used;
+
+            // ---- PROS terminal: one line every 100 ms while moving (every 1 s when parked)
+            {
+                const loc::StepReport& r = localizer.report();
+                for (int i = 0; i < localizer.sensorCount(); i++) {
+                    loc::SensorStatus st = r.status[i];
+                    if (st == loc::SensorStatus::Used) termUsed++, termOffered++;
+                    else if (st == loc::SensorStatus::Gated) termGated++, termOffered++;
+                    else if (st == loc::SensorStatus::Moving || st == loc::SensorStatus::Turning) termMoving++, termOffered++;
+                }
+                termMaxSpeed = std::fmax(termMaxSpeed, r.speedInPerS);
+                if (r.speedInPerS > 1 || r.turnRateDegPerS > 5) lastFastMs = in.timeMs;
+                bool active = in.timeMs - lastFastMs < 1000;
+                std::uint32_t every = active ? 100 : 1000;
+                if (ukfEnabled && in.timeMs - termLastMs >= every) {
+                    if (termOffered > 0 || event[0]) {
+                        std::printf("[ukf] %6.2fs  v%5.1f  gate %-6s used %2d  blocked(moving) %2d  gated %2d  "
+                                    "corr x%+5.2f y%+5.2f h%+5.2f  pose %6.1f %6.1f %6.1f %s\n",
+                                    in.timeMs / 1000.0, termMaxSpeed, r.settled ? "open" : "closed", termUsed,
+                                    termMoving, termGated, termDx, termDy, termDh, localizer.x(), localizer.y(),
+                                    localizer.headingDeg(), event);
+                    }
+                    termUsed = termGated = termMoving = termOffered = 0;
+                    termDx = termDy = termDh = termMaxSpeed = 0;
+                    termLastMs = in.timeMs;
+                }
+            }
             if (++loops % 10 == 0) {
                 const double(&P)[3][3] = localizer.filter().covariance();
                 screenPrint(SCREEN_LOCALIZATION, "UKF %s   %.1fin   %.1fdeg   used %d", ukfEnabled ? "on" : "off",

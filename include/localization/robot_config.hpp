@@ -89,9 +89,11 @@ struct Tuning {
     // Speed gate: distance readings are only used once the robot has nearly stopped. Readings
     // taken while moving are stale (33 ms refresh + sensor lag) and the beam sweeps the wall, so
     // odometry alone handles the moves and the sensors correct at the end of each one.
-    double maxSpeedInPerS = 5;      // skip readings while driving faster than this
-    double maxTurnRateDegPerS = 15; // or turning faster than this (was 60 before the speed gate)
-    int settleMs = 100;             // and wait this long after slowing down, so lagged readings clear
+    // 10 in/s is ~15% of top speed; a reading ~50 ms old is then ~0.5 in behind, under the sensor's
+    // own noise at most ranges. (5 in/s / 15 deg/s / 100 ms barely ever opened in fast autos.)
+    double maxSpeedInPerS = 10;     // skip readings while driving faster than this
+    double maxTurnRateDegPerS = 30; // or turning faster than this
+    int settleMs = 60;              // and wait this long after slowing down, so lagged readings clear
 
     // Outlier handling: a reading this many sigmas from what the filter expects is skipped
     // (another robot or a game element in the way). If one sensor's readings get skipped for
