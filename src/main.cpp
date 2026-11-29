@@ -233,23 +233,26 @@ void initialize() {
             double heading = std::fmod(pose.theta, 360.0);
             if (heading < 0) heading += 360.0;
 
-            // ---- controller: line 0 = sort color, line 2 = pose.
+            // ---- controller: line 0 = x/y, line 1 = heading, line 2 = sort color.
             // The controller drops prints sent less than ~50 ms apart (from ANY task), so send
-            // at most one print per 60 ms and alternate between the two lines.
+            // at most one print per 60 ms and rotate through the three lines (each one refreshes
+            // every ~180 ms).
             // Skip while someone else owns the controller: the selector (picking, or disabled on
             // a switch/field where competitionAutonSelector() runs) or a tuning tool.
             bool fieldDisabled = pros::competition::is_connected() && pros::competition::is_disabled();
             static uint32_t lastControllerPrint = 0;
-            static bool poseTurn = false;
+            static int controllerLine = 0;
             if (!pickingAuton && !fieldDisabled && !tuningToolActive &&
                 pros::millis() - lastControllerPrint >= 60) {
-                if (poseTurn) {
-                    controller.print(2, 0, "%5.1f %5.1f %3.0f ", pose.x, pose.y, heading);
+                if (controllerLine == 0) {
+                    controller.print(0, 0, "X%6.1f Y%6.1f  ", pose.x, pose.y);
+                } else if (controllerLine == 1) {
+                    controller.print(1, 0, "H%6.1f         ", heading);
                 } else {
-                    controller.print(0, 0, "Sort %-4s %-5s", isRed ? "RED" : "BLUE",
+                    controller.print(2, 0, "Sort %-4s %-6s", isRed ? "RED" : "BLUE",
                                      autoToggleEnabled ? "auto" : "manual");
                 }
-                poseTurn = !poseTurn;
+                controllerLine = (controllerLine + 1) % 3;
                 lastControllerPrint = pros::millis();
             }
 
