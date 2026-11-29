@@ -13,6 +13,7 @@ const char* statusName(SensorStatus s) {
         case SensorStatus::OutOfRange: return "out of range";
         case SensorStatus::Waiting: return "waiting";
         case SensorStatus::Turning: return "turning";
+        case SensorStatus::Moving: return "moving";
         case SensorStatus::Steep: return "steep";
         case SensorStatus::Gated: return "gated";
     }
@@ -30,6 +31,7 @@ Ukf::Params Localizer::filterParams(const RobotConfig& robot, const Tuning& tuni
     p.gateSigmas = tuning.gateSigmas;
     p.maxIncidenceRad = degToRad(tuning.maxIncidenceDeg);
     p.beamHalfAngleRad = degToRad(tuning.beamHalfAngleDeg);
+    p.angleSigmaGain = tuning.angleSigmaGain;
     return p;
 }
 
@@ -49,7 +51,7 @@ void Localizer::reset(double x, double y, double headingDeg, double positionSigm
     double hs = degToRad(headingSigmaDeg) * degToRad(headingSigmaDeg);
     double P[3][3] = {{ps, 0, 0}, {0, ps, 0}, {0, 0, hs}};
     ukf_.reset(x, y, headingToTheta(headingDeg), P);
-    losing_ = false;
+    for (int i = 0; i < kMaxSensors; i++) gatedRun_[i] = false;
 }
 
 void Localizer::step(const RawInputs& in) {
@@ -99,8 +101,18 @@ void Localizer::step(const RawInputs& in) {
     double before[3] = {ukf_.state()[0], ukf_.state()[1], ukf_.state()[2]};
     ukf_.predict(forward, lateral, dTheta, std::sqrt(varForward), std::sqrt(varLateral), std::sqrt(varTheta));
 
-    report_.turnRateDegPerS = std::fabs(dRot) / dt;
-    bool turning = report_.turnRateDegPerS > tuning_.maxTurnRateDegPerS;
+    // Speed gate. Smoothed over ~50 ms so one noisy step doesn't open or close it.
+    constexpr double kSmooth = 0.2;
+    speedEma_ += kSmooth * (std::hypot(forward, lateral) / dt - speedEma_);
+    turnEma_ += kSmooth * (std::fabs(dRot) / dt - turnEma_);
+    bool turning = turnEma_ > tuning_.maxTurnRateDegPerS;
+    bool slowNow = speedEma_ <= tuning_.maxSpeedInPerS && !turning;
+    if (slowNow && !slow_) slowSinceMs_ = in.timeMs;
+    slow_ = slowNow;
+    bool settled = slow_ && in.timeMs - slowSinceMs_ >= (std::uint32_t)tuning_.settleMs;
+    report_.turnRateDegPerS = turnEma_;
+    report_.speedInPerS = speedEma_;
+    report_.settled = settled;
 
     // ----------------------------------------------------------------- update
     Measurement z[kMaxSensors];
@@ -127,8 +139,8 @@ void Localizer::step(const RawInputs& in) {
             report_.status[i] = SensorStatus::Waiting;
             continue;
         }
-        if (turning) {
-            report_.status[i] = SensorStatus::Turning;
+        if (!settled) {
+            report_.status[i] = turning ? SensorStatus::Turning : SensorStatus::Moving;
             continue;
         }
 
@@ -153,6 +165,7 @@ void Localizer::step(const RawInputs& in) {
     }
 
     UpdateStats stats = ukf_.update(z, count);
+    ukf_.floorPosition(tuning_.minPositionSigma);
     for (int k = 0; k < count; k++) {
         int i = sensorOf[k];
         lastUsedMs_[i] = in.timeMs;
@@ -166,22 +179,28 @@ void Localizer::step(const RawInputs& in) {
     }
     report_.used = stats.used;
 
-    // Lost-filter recovery. One blocked sensor gets gated while the others agree, which is fine.
-    // But if most readings keep failing for lostMs, the filter is probably the one that's wrong,
-    // and a plain gate would reject the truth forever. Widen the uncertainty so it can re-lock.
-    if (stats.used + stats.gated > 0) {
-        if (stats.gated > stats.used) {
-            if (!losing_) {
-                losing_ = true;
-                losingSinceMs_ = in.timeMs;
-            } else if (in.timeMs - losingSinceMs_ >= (std::uint32_t)tuning_.lostMs) {
-                ukf_.inflate(tuning_.lostPositionInflation, tuning_.lostHeadingInflation);
-                losing_ = false;
-                report_.recovered = true;
+    // Lost-filter recovery. A reading that's gated once is probably something in the way. But if
+    // ONE sensor's readings keep getting gated for lostMs straight, the filter is probably the one
+    // that's wrong, and a plain gate would reject the truth forever. Widen the uncertainty so it
+    // can re-lock. This is per sensor on purpose: the front sensor is often the only one that
+    // sees its wall, so waiting for most sensors to disagree would never fix that axis.
+    for (int k = 0; k < count; k++) {
+        int i = sensorOf[k];
+        if (stats.verdict[k] == Verdict::Used) {
+            gatedRun_[i] = false;
+        } else if (stats.verdict[k] == Verdict::Gated) {
+            // a gap (sensor lost the wall for a while) starts the count over
+            if (!gatedRun_[i] || in.timeMs - lastGatedMs_[i] > 200) {
+                gatedRun_[i] = true;
+                gatedSinceMs_[i] = in.timeMs;
             }
-        } else {
-            losing_ = false;
+            lastGatedMs_[i] = in.timeMs;
+            if (in.timeMs - gatedSinceMs_[i] >= (std::uint32_t)tuning_.lostMs) report_.recovered = true;
         }
+    }
+    if (report_.recovered) {
+        ukf_.inflate(tuning_.lostPositionInflation, tuning_.lostHeadingInflation);
+        for (int i = 0; i < sensorCount_; i++) gatedRun_[i] = false;
     }
 
     prev_ = in;

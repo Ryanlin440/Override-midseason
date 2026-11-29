@@ -182,12 +182,16 @@ void sensorNoiseTest();
 /// True while offsetTuner() or sensorNoiseTest() runs, so the controller pose line stays out of the way.
 extern bool tuningToolActive;
 
-// PID auto tuners (src/lib/pid_autotuner.cpp). Blocking; call from opcontrol() before its
-// loop. B aborts. Results show on brain lines 5-7 and in the PROS terminal.
-// maxPower is the relay output (out of 127); lower it if the mechanism swings too hard.
+// PID auto tuners, Astrom-Hagglund relay method (src/lib/pid_autotuner.cpp). Blocking; call from
+// opcontrol() before its loop. B aborts. Brain lines 5-7 and the PROS terminal show kP, kI, kD
+// and windup. All three tuners work the same way.
+// maxPower is the relay output (out of 127); lower it if it says RERUN or the wheels slip.
 void tuneCascadePID(float targetInches = 4, float maxPower = 80);
 void tuneAngularPID(float targetDeg = 90, float maxPower = 60);
 void tuneLateralPID(float targetInches = 24, float maxPower = 60);
+/// Hand-tune-style angular tuner: runs real 90/180 turns, nudges kP/kD from the values in
+/// angular_controller, keeps what lands better. ~5 s per try. B stops and keeps the best so far.
+void autoTuneAngular(int maxTries = 24);
 /// Brain screen layout (8 lines). Only the screen task in initialize() touches pros::lcd;
 /// everyone else calls screenPrint() with one of these lines.
 ///   0  pose (x, y, heading)                screen task

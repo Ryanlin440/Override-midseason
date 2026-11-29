@@ -178,6 +178,7 @@ UpdateStats Ukf::update(const Measurement* z, int count) {
     // Steep beams: the V5 sensor's cone reads short when it hits a wall at an angle, so skip
     // those. Decided at the current estimate, before the expensive part.
     int active[kMaxChannels];
+    double sigmaOf[kMaxChannels]; // per active reading, after the angle penalty
     int m = 0;
     for (int j = 0; j < count; j++) {
         RayHit hit = expected(x_, z[j].mount);
@@ -186,6 +187,9 @@ UpdateStats Ukf::update(const Measurement* z, int count) {
             stats.verdict[j] = Verdict::Steep;
             stats.steep++;
         } else {
+            // off-square beams read less reliably (the cone catches the wall early), so widen sigma
+            double penalty = 1 + p_.angleSigmaGain * (1 / std::cos(hit.incidence) - 1);
+            sigmaOf[m] = z[j].sigma * penalty;
             active[m++] = j;
         }
     }
@@ -215,7 +219,7 @@ UpdateStats Ukf::update(const Measurement* z, int count) {
             for (int c = 0; c < m; c++) Pxz[r][c] += wc_[i] * dx[r] * dz[c];
     }
     for (int k = 0; k < m; k++) {
-        double sigma = z[active[k]].sigma;
+        double sigma = sigmaOf[k];
         Pzz[k][k] += std::max(sigma * sigma, 1e-4);
     }
     makePositiveDefinite(Pzz, m);
@@ -276,6 +280,19 @@ UpdateStats Ukf::update(const Measurement* z, int count) {
             for (int i = 0; i < k2; i++) P_[r][c] -= KS[r][i] * K[c][i];
     makePositiveDefinite(P_, 3);
     return stats;
+}
+
+void Ukf::floorPosition(double sigma) {
+    double v = sigma * sigma;
+    for (int i = 0; i < 2; i++) {
+        if (P_[i][i] >= v) continue;
+        // scale the row and column so correlations with the other states stay consistent
+        double f = std::sqrt(v / std::max(P_[i][i], 1e-12));
+        for (int k = 0; k < 3; k++) {
+            P_[i][k] *= f;
+            P_[k][i] *= f;
+        }
+    }
 }
 
 void Ukf::inflate(double positionFactor, double headingFactor) {

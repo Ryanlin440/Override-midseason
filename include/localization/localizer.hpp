@@ -6,9 +6,10 @@
  * What it does each step:
  *   - tracking wheel + IMU deltas -> body-frame move, corrected for where the wheels sit
  *   - predict, with noise that grows with how far the robot moved and turned
+ *   - speed gate: distance readings are only used once the robot has nearly stopped
  *   - checks each distance reading (9999 / error / low confidence / out of range / too soon /
- *     turning too fast), converts mm -> inches, corrects for sensor lag, and updates
- *   - if the filter keeps rejecting most readings, widens its uncertainty so it can re-lock
+ *     still moving), converts mm -> inches, corrects for sensor lag, and updates
+ *   - if the filter keeps rejecting one sensor's readings, widens its uncertainty so it can re-lock
  *
  * Plain C++, no PROS.
  */
@@ -42,6 +43,7 @@ enum class SensorStatus : unsigned char {
     OutOfRange,    // shorter than minRange or longer than the sensor's maxRange
     Waiting,       // used less than sensorPeriodMs ago, so this is probably the same reading
     Turning,       // robot turning faster than maxTurnRateDegPerS
+    Moving,        // driving faster than maxSpeedInPerS, or hasn't been slow for settleMs yet
     Steep,         // beam would hit the wall at too much of an angle
     Gated,         // too far from what the filter expected (something in the way?)
 };
@@ -54,7 +56,9 @@ struct StepReport {
     double predicted[kMaxSensors] = {}; // what the filter expected, if it got that far
     int used = 0;
     bool recovered = false; // the lost-filter recovery fired this step
-    double turnRateDegPerS = 0;
+    double turnRateDegPerS = 0; // smoothed
+    double speedInPerS = 0;     // smoothed
+    bool settled = false;       // speed gate open: readings can be used this step
 };
 
 class Localizer {
@@ -93,9 +97,15 @@ class Localizer {
     bool havePrev_ = false;
     RawInputs prev_;
     std::uint32_t lastUsedMs_[kMaxSensors] = {};
+    // speed gate
+    double speedEma_ = 0, turnEma_ = 0;
+    bool slow_ = false;
+    std::uint32_t slowSinceMs_ = 0;
     bool everUsed_[kMaxSensors] = {};
-    bool losing_ = false;
-    std::uint32_t losingSinceMs_ = 0;
+    // lost-filter recovery: how long each sensor has been gated without a break
+    bool gatedRun_[kMaxSensors] = {};
+    std::uint32_t gatedSinceMs_[kMaxSensors] = {};
+    std::uint32_t lastGatedMs_[kMaxSensors] = {};
     StepReport report_;
 };
 

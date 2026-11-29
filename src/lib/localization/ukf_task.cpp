@@ -17,8 +17,8 @@ namespace {
 constexpr double kExternalJumpIn = 2.0;
 constexpr double kExternalJumpDeg = 10.0;
 // How unsure the filter starts out about a pose someone else set.
-constexpr double kResetSigmaIn = 1.0;
-constexpr double kResetSigmaDeg = 2.0;
+constexpr double kResetSigmaIn = 3.0; // big enough that the walls can pull a rough setPose into place
+constexpr double kResetSigmaDeg = 0.5; // small: the IMU owns heading, the distance sensors only trim it
 
 constexpr const char* kLogPath = "/usd/ukf_log.csv";
 
@@ -46,6 +46,8 @@ void logLine(FILE* log, const loc::RawInputs& in, const loc::Localizer& localize
 
 } // namespace
 
+// On from boot for now, to test how well the distance sensors correct the pose. Before a route
+// calls setPose() the pose is just (0, 0, 0), so the filter pulls x/y toward what the walls say.
 bool ukfEnabled = true;
 
 void startUkf() {
@@ -81,7 +83,9 @@ void startUkf() {
             loc::RawInputs in;
             in.timeMs = pros::millis();
             in.verticalInches = vertical_tracking_wheel.getDistanceTraveled();
-            in.horizontalInches = horizontal_tracking_wheel.getDistanceTraveled();
+            // LemLib's horizontal wheel counts up moving LEFT (odom.cpp: x += localX * -cos(heading));
+            // the filter wants up = right, so flip it here.
+            in.horizontalInches = -horizontal_tracking_wheel.getDistanceTraveled();
             in.imuRotationDeg = imu.get_rotation();
             for (int i = 0; i < localizer.sensorCount(); i++) {
                 in.distanceMm[i] = devices[i] ? devices[i]->get() : loc::kDistanceNothing;
@@ -97,7 +101,7 @@ void startUkf() {
                 double dRot = in.imuRotationDeg - prev.imuRotationDeg;
                 if (std::isfinite(dV) && std::isfinite(dH) && std::isfinite(dRot)) {
                     double t = loc::degToRad(written.theta);
-                    double right = dH; // horizontal wheel counts up moving right
+                    double right = dH; // already flipped to up = right where it's read above
                     // LemLib heading: 0 = +Y, clockwise. Forward is (sin t, cos t), right is (cos t, -sin t).
                     expectX += dV * std::sin(t) + right * std::cos(t);
                     expectY += dV * std::cos(t) - right * std::sin(t);
@@ -138,7 +142,7 @@ void startUkf() {
             usedRecently += localizer.report().used;
             if (++loops % 10 == 0) {
                 const double(&P)[3][3] = localizer.filter().covariance();
-                screenPrint(SCREEN_LOCALIZATION, "UKF %s s%.1fin %.1fdeg used %d/100ms", ukfEnabled ? "on" : "off",
+                screenPrint(SCREEN_LOCALIZATION, "UKF %s   %.1fin   %.1fdeg   used %d", ukfEnabled ? "on" : "off",
                             std::sqrt(P[0][0] + P[1][1]), loc::radToDeg(std::sqrt(P[2][2])), usedRecently);
                 usedRecently = 0;
             }

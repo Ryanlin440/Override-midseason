@@ -33,8 +33,9 @@ struct OdomConfig {
     // reads them straight from LemLib, so main.cpp is where to change them.
     double verticalWheelRight = 0;     // vertical (forward-rolling) wheel, inches right of center
     double horizontalWheelForward = 0; // horizontal (sideways-rolling) wheel, inches forward of center
-    // Both wheels must count the right way: vertical up when pushed forward, horizontal up when
-    // pushed right. If one counts backwards, flip the sign of its rotation sensor port in main.cpp.
+    // The wheels must count the way LemLib wants: vertical up when pushed forward, horizontal up
+    // when pushed LEFT. If LemLib's own odometry is right, they are. ukf_task.cpp flips the
+    // horizontal one before it reaches the filter, which works in up = right.
 };
 
 struct RobotConfig {
@@ -54,15 +55,20 @@ struct Tuning {
     // Odometry error grows with how far the robot moves, not with time, and its VARIANCE (not its
     // sigma) is proportional to the distance. That way it doesn't depend on the loop period.
     // Same idea as FUSE_Q_PER_INCH in distance_reset.cpp.
-    double wheelVarPerInch = 0.01;   // in^2 per inch rolled: 1 in sigma after 100 in (= FUSE_Q_PER_INCH)
+    double wheelVarPerInch = 0.005;  // in^2 per inch rolled: measured 1 in off after 96 in out and back (1^2 / 192)
     double wheelFloorSigma = 0.0005; // inches per step, so a parked robot still has a little noise
+    // The filter never gets more sure of x/y than this. Without it, a parked or slow robot gets so
+    // confident that a new error (a bump, wheel slip) takes many seconds to correct.
+    // Bigger = distance sensors correct faster but the pose jitters more. 0 = off.
+    double minPositionSigma = 0.2;   // inches (0.3 corrected in ~0.7 s but trusted odom too little)
     // IMU heading error. The IMU drives heading in the prediction step and is NOT also used as a
     // measurement (it would be counting the same sensor twice).
     double imuVarPerRad = 3e-5;        // rad^2 per radian turned: about 2 deg sigma after 10 full turns
     double imuDriftDegPerSqrtS = 0.05; // random-walk drift while sitting still
 
-    // Distance sensors. sigma = max(distSigmaMin, distSigmaFrac * reading), from the V5 spec.
-    double distSigmaMin = 0.6;   // inches (15 mm)
+    // Distance sensors. sigma = max(distSigmaMin, distSigmaFrac * reading). Smaller = trusted more.
+    // History: 0.4 / 3% and 0.5 / 4% both trusted them too much; back to the V5 spec.
+    double distSigmaMin = 0.6;   // inches
     double distSigmaFrac = 0.05;
     double minRange = 0.8;       // inches; closer than this the sensor isn't trustworthy
     int minConfidence = 30;      // 0-63; PROS only reports it past 200 mm
@@ -75,16 +81,25 @@ struct Tuning {
     // the short reads instead. 0 = off.
     double maxIncidenceDeg = 35;
     double beamHalfAngleDeg = 0;
-    // Skip distance updates while turning faster than this (same as FUSE_MAX_TURN_RATE).
-    double maxTurnRateDegPerS = 60;
+    // Below maxIncidenceDeg, trust a reading less the further the beam is from square to the wall
+    // (robot heading away from 0/90/180/270). Sensor sigma is multiplied by:
+    //   1 + angleSigmaGain * (1/cos(angle) - 1)
+    // With 5: 0 deg x1.0, 10 deg x1.08, 20 deg x1.32, 30 deg x1.77, 35 deg x2.1. 0 = off.
+    double angleSigmaGain = 5;
+    // Speed gate: distance readings are only used once the robot has nearly stopped. Readings
+    // taken while moving are stale (33 ms refresh + sensor lag) and the beam sweeps the wall, so
+    // odometry alone handles the moves and the sensors correct at the end of each one.
+    double maxSpeedInPerS = 5;      // skip readings while driving faster than this
+    double maxTurnRateDegPerS = 15; // or turning faster than this (was 60 before the speed gate)
+    int settleMs = 100;             // and wait this long after slowing down, so lagged readings clear
 
     // Outlier handling: a reading this many sigmas from what the filter expects is skipped
-    // (another robot or a game element in the way). If most readings get skipped for lostMs,
-    // the filter assumes it is the one that's wrong and widens its uncertainty instead.
+    // (another robot or a game element in the way). If one sensor's readings get skipped for
+    // lostMs straight, the filter assumes it is the one that's wrong and widens its uncertainty.
     double gateSigmas = 3;
-    int lostMs = 500;
+    int lostMs = 1000; // ms one sensor must disagree before the filter gives in to it
     double lostPositionInflation = 25; // position variance multiplier
-    double lostHeadingInflation = 4;
+    double lostHeadingInflation = 1;   // 1 = leave heading alone; the IMU is better at it than three beams
 
     // Unscented transform spread. Leave these alone.
     double alpha = 1, beta = 2, kappa = 0;
@@ -100,7 +115,7 @@ inline RobotConfig littleX() {
     //            name     right   forward  angle  maxRange
     c.sensors = {
         {"front",  -3.75,    .4+1.25,     0},
-        {"right",  3.55,   -.5,   90,    50}, // past 50 in this one reads really badly
+        {"right",  3.55,   -.5,   90,    70}, // reads fine at 1750 mm (69 in)
         {"left",  -3.15-.46,   -.5,   270,   50}, // reads badly far away too (conf ~10 at 75 in)
     };
 

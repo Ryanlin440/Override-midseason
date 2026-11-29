@@ -46,19 +46,22 @@ pros::Distance* distanceSensorFor(const char* name) {
 ScaledImu imu(4, 1.00375, 1.00436); // left, right scales from spinTest(); 90% Half speed 10% Full speed
 pros::Rotation vertical_rotation_sensor(-10);
 pros::Rotation horizontal_rotation_sensor(-9);
-lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, lemlib::Omniwheel::NEW_2, -1.55);
-lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, lemlib::Omniwheel::NEW_2, -6.75);
+// Measured: the wheels read 102 in over a 96 in push with NEW_2 (2.125), so 2.125 * 96/102 = 2.0.
+// To re-measure: push a known distance, new diameter = this one * actual / read.
+constexpr float TRACKING_WHEEL_DIAMETER = 2.0f;
+lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
+lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 
 pros::MotorGroup cascade ({-16, 15}, pros::v5::MotorGears::blue);//2 11w
 pros::Rotation cascade_sensor(-3);
-lemlib::PID cascade_pid(39.5,3.24,315,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
+lemlib::PID cascade_pid(48.7,4,300,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
 float getCascadeInches() {
     return (cascade_sensor.get_position() / 100.0f) * INCHES_PER_DEGREE;
 }
 // moveCascadeTo() is in autons.cpp, under "Helper functions for robot mechanics"
 pros::Motor toggleMotor(-8,pros::v5::MotorGears::green);
 pros::Optical toggleSensor(2);
-bool clawBool = false;
+bool clawBool = false; // false = open, true = closed
 pros::adi::DigitalOut claw(4, clawBool);
 pros::Distance clawSensor(17);
 
@@ -79,10 +82,10 @@ lemlib::OdomSensors sensors(&vertical_tracking_wheel, // vertical tracking wheel
                             &imu // inertial sensor
 );
 // lateral PID controller
-lemlib::ControllerSettings lateral_controller(10.16, // proportional gain (kP)
-                                              .024672, // integral gain (kI)
-                                              277.163, // derivative gain (kD)
-                                              3, // anti windup
+lemlib::ControllerSettings lateral_controller(8, // proportional gain (kP)
+                                              .0, // integral gain (kI)
+                                              30, // derivative gain (kD)
+                                              0, // anti windup
                                               1, // small error range, in inches
                                               100, // small error range timeout, in milliseconds
                                               3, // large error range, in inches
@@ -103,10 +106,10 @@ lemlib::ControllerSettings lateral_controller(10.16, // proportional gain (kP)
 // );
 
 // angular PID controller
-lemlib::ControllerSettings angular_controller(1.742, // proportional gain (kP)
-                                              .07687, // integral gain (kI)
-                                              26.112, // derivative gain (kD)
-                                              5, // anti windup
+lemlib::ControllerSettings angular_controller(2.4, // proportional gain (kP)
+                                              0, // integral gain (kI).05
+                                              17, // derivative gain (kD)24
+                                              0, // anti windup
                                               1, // small error range, in degrees
                                               100, // small error range timeout, in milliseconds
                                             3, // large error range, in degrees
@@ -123,7 +126,7 @@ lemlib::ExpoDriveCurve throttle_curve(3, // joystick deadband out of 127
 // input curve for steer input during driver control
 lemlib::ExpoDriveCurve steer_curve(3, // joystick deadband out of 127
                                   10, // minimum output where drivetrain will move out of 127
-                                  1.025 // expo curve gain
+                                  1.04 // expo curve gain - higher = gentler turning near the center (was 1.025)
 );
 lemlib::Chassis chassis(drivetrain, // drivetrain settings
                         lateral_controller, // lateral PID settings
@@ -190,6 +193,7 @@ void initialize() {
     chassis.calibrate(); // calibrate sensors
     cascade_sensor.reset_position();
     cascade.move_velocity(0);
+    cascade.set_brake_mode(pros::MotorBrake::hold);
 
 
     // So we aren't touching the toggle when match starts
@@ -200,7 +204,7 @@ void initialize() {
     toggleSensor.disable_gesture();
     toggleMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
     // pros::delay(100);
-
+    // claw.set_value(true);
     startAutoToggle(); // always-on color sort; set autoToggleEnabled = false to drive toggleMotor yourself
 
     pros::Task screenTask([&]() {
@@ -251,8 +255,17 @@ void initialize() {
 
             // ---- brain lines 0-2 (screen task's own)
             pros::lcd::print(0, "X %7.2f  Y %7.2f  H %6.2f", pose.x, pose.y, heading);
-            pros::lcd::print(1, "Front %.2f in   Cascade %.3f in",
-                             (double)(frontSensor.get() / 25.4), (double)getCascadeInches());
+            // distance sensors in inches; 9999 mm (nothing in range) shows as ---
+            auto inches = [](pros::Distance& s, char* buf) {
+                int mm = s.get();
+                if (mm <= 0 || mm >= 9999) std::snprintf(buf, 8, "  ---");
+                else std::snprintf(buf, 8, "%5.1f", mm / 25.4);
+            };
+            char f[8], l[8], r[8];
+            inches(frontSensor, f);
+            inches(leftSensor, l);
+            inches(rightSensor, r);
+            pros::lcd::print(1, "F %s  L %s  R %s  Casc %.2f", f, l, r, (double)getCascadeInches());
             pros::lcd::print(2, "Sort %s (%s)  hue %3.0f  prox %3d  trv %4.0f", isRed ? "RED" : "BLUE",
                              autoToggleEnabled ? "auto" : "manual", toggleSensor.get_hue(),
                              (int)toggleSensor.get_proximity(), toggleLastTravel);
@@ -269,8 +282,8 @@ void initialize() {
     });
 
 
-    // if (USE_UKF) startUkf(); // UKF owns the pose; status on line 7
-    // else startPoseFusion(); // blends distance sensors into odom; gains on line 7
+    if (USE_UKF) startUkf(); // UKF owns the pose; status on line 7
+    else startPoseFusion(); // blends distance sensors into odom; gains on line 7
 
     pros::Task cascadeTask([&]() {
         while (pickingAuton) pros::delay(20); // driver buttons do nothing until X
@@ -376,7 +389,7 @@ float cascadeDownSpeed(){
     // float a = fmax(0, getCascadeInches());
     // return -120*pow(a,.3);
     if(getCascadeInches() < 0)return 0;
-    return -127;
+    return -100;
 }
 void opcontrol() {
     // the field kills autonomous() at 15 s, so it never gets to clear this itself
@@ -384,17 +397,19 @@ void opcontrol() {
     poseFusionEnabled = false;
     // offsetTuner(0, 48, 90); // robot center at (x, y) facing heading, square to the walls
     // sensorNoiseTest();
-    ukfEnabled = false; // UKF keeps running in driver control
+    ukfEnabled = true; // UKF keeps running in driver control
 
     // tuneCascadePID(5,80); // blocks ~15 s and L1 does nothing until it's done - only enable to tune
-    // tuneAngularPID(90,127);
+    // tuneAngularPID(90,60);
+    // rotationChassisPID();
     // tuneLateralPID(24,127);
     // pros::delay(10000000);
+    // linearChassisPID();
     /*
     // loop forever
     // autonomous();
     // rotationChassisPID();
-    // linearChassisPID();
+    
     
     // return;
     // while(true){
@@ -440,7 +455,7 @@ void opcontrol() {
             toucherLeft.set_value(toucherLeftBool);
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_LEFT)){
-            distanceReset(90);
+            distanceReset();
         }
         manualToggle();
         double cascadePos = getCascadeInches();
@@ -475,7 +490,7 @@ void L1Button(){
     //     pros::delay(2000);
     pros::Task clawTask([]() {
         constexpr int    GRAB_DIST_MM = 50; // minimum dist
-        constexpr double CLAW_CLOSE_MS = 40; // how long it takes to actually close
+        constexpr double CLAW_CLOSE_MS = 50; // how long it takes to actually close
         constexpr int    PREDICT_MAX_MM = 304; // a distance close enough for readings ~ 12 inches
         constexpr double MIN_APPROACH = 0.05; // m/s, ignore noise below this
 
@@ -492,9 +507,9 @@ void L1Button(){
         };
 
         auto grab = []() {
-            L1Bool = true;                 
-            claw.set_value(false); 
-            clawBool = false;
+            L1Bool = true; // keeps opcontrol's cascade.move(0) off the lift
+            clawBool = true; // true = closed
+            claw.set_value(clawBool);
             pros::delay(CLAW_CLOSE_MS);
             moveCascadeTo(GRAB_LIFT_IN);
             // pros::delay(1000);
@@ -513,21 +528,21 @@ void L1Button(){
 
             if (justPressed) {
                 grabbedThisPress = false;
-                lowering = !clawBool; // decide mode based on claw state at press time
+                lowering = clawBool; // claw closed (holding something) at press time -> lower and release
             }
 
-            if (lowering) {//open
+            if (lowering) { // claw is closed: hold = lower, release = open and go to the bottom
                 if (pressed) {//go down
                     L1Bool = true;//block the move(0)
                     cascade.move(getCascadeInches() > 0.011 ? cascadeDownSpeed() : 0);
                 } else if (justReleased) {
-                    claw.set_value(true); // open
-                    clawBool = true;
+                    clawBool = false; // false = open
+                    claw.set_value(clawBool);
                     moveCascadeTo(0);
                     L1Bool = false;
                     lowering = false;//finished lowering cascade
                 }
-            } else if (clawBool) { // open
+            } else if (!clawBool) { // claw is open: grab when the sensor sees it, or on release
                 if (pressed && !grabbedThisPress && shouldClose()) {
                     grab();
                     grabbedThisPress = true; // ignore the eventual release

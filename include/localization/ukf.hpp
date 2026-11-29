@@ -44,6 +44,10 @@ class Ukf {
         // The V5 sensor's beam is a cone, so a beam hitting the wall at an angle reads the cone's
         // nearest edge: d * cos(i) / cos(max(0, i - halfAngle)). 0 = treat it as a thin ray.
         double beamHalfAngleRad = 0;
+        // Trust a reading less the further its beam is from square to the wall:
+        //   sigma *= 1 + angleSigmaGain * (1 / cos(incidence) - 1)
+        // 0 = same trust at every angle.
+        double angleSigmaGain = 0;
     };
 
     explicit Ukf(const Params& params);
@@ -60,6 +64,8 @@ class Ukf {
 
     /// Multiplies the variances (keeps correlations). Used when the filter decides it's lost.
     void inflate(double positionFactor, double headingFactor);
+    /// Keeps the x and y uncertainty from shrinking below sigma (inches).
+    void floorPosition(double sigma);
 
     const double* state() const { return x_; }
     const double (&covariance() const)[3][3] { return P_; }

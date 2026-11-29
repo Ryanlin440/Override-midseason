@@ -12,30 +12,33 @@
 // Constants
 // ---------------------------------------------------------------------------
 
+// Tune from 3in -4in
+double heightClearance = 3.5;
+int waitTimeClearingMatchloader = 200;
+
 // Stack Heights
 // Alliance
-int justPinAlliance = 2;
-int stack1Alliance = 4;
-int stack2Alliance = 4;
-int stack3Alliance = 4;
-int stack4Alliance = 4;
-int stack5Alliance = 4;
+double justPinAlliance = 6.190 + heightClearance;
+double stack1Alliance = 9.356 + heightClearance;
+double stack2Alliance = 15.223 + heightClearance;
+double stack3Alliance = 20.820 + heightClearance;
+double stack4Alliance = 26.481 + heightClearance;
+double stack5Alliance = 31.859 + heightClearance;
 
 // Neutral
-int justPinNeutral = 2;
-int stack1Neutral = 4;
-int stack2Neutral = 4;
-int stack3Neutral = 4;
-int stack4Neutral = 4;
-int stack5Neutral = 4;
+double justPinNeutral = 8.064 + heightClearance;
+double stack1Neutral = 10.932 + heightClearance;
+double stack2Neutral = 16.612 + heightClearance;
+double stack3Neutral = 22.226 + heightClearance;
+double stack4Neutral = 27.699 + heightClearance;
 
 // Middle
-int justPinMiddle = 2;
-int stack1Middle = 4;
-int stack2Middle = 4;
-int stack3Middle = 4;
+double justPinMiddle = 11.753 + heightClearance;
+double stack1Middle = 14.414 + heightClearance;
+double stack2Middle = 20.110 + heightClearance;
+double stack3Middle = 24.581 + heightClearance;
+double stack4Middle = 30.453 + heightClearance;
 
-int waitTimeClearingMatchloader = 200;
 
 // ---------------------------------------------------------------------------
 // Helper functions for robot mechanics
@@ -74,54 +77,57 @@ void openClaw(int lowerMs = 250) {
         cascade.move(getCascadeInches() > 0.011 ? cascadeDownSpeed() : 0); // go down, stop at the bottom
         pros::delay(10);
     }
-    claw.set_value(true); // open
-    clawBool = true;
+    clawBool = false;
+    claw.set_value(clawBool); // open
+    
     moveCascadeTo(0); // keep going down to 0
 };
 
+// Creeps forward until the claw sensor sees something (or timeoutMs runs out), then closes the
+// claw either way. Blocks until the claw is closed, so the next drive move waits for the grab;
+// only the lift runs in the background, so the robot can drive while the cascade goes up.
 void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, int timeoutMs = 500) {
+    // same prediction + grab as L1Button() in main.cpp
+    constexpr int    GRAB_DIST_MM = 50; // minimum dist
+    constexpr double CLAW_CLOSE_MS = 40; // how long it takes to actually close
+    constexpr int    PREDICT_MAX_MM = 304; // a distance close enough for readings ~ 12 inches
+    constexpr double MIN_APPROACH = 0.05; // m/s, ignore noise below this
+
+    // true if the object will be in the claw by the time the pneumatics finish closing
+    auto shouldClose = [&]() {
+        int dist = clawSensor.get_distance();
+        if (dist <= 0 || dist >= 9999) return false;   // no object / error
+        if (dist <= GRAB_DIST_MM) return true;
+        if (dist > PREDICT_MAX_MM) return false;
+        double approach =  clawSensor.get_object_velocity();
+        if (approach == PROS_ERR_F || !std::isfinite(approach)) return false;
+        if (approach < MIN_APPROACH) return false;
+        return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS; // ms until it reaches grab point
+    };
+
+    // let an async move before this finish first, so the creep below doesn't fight it
+    chassis.waitUntilDone();
+
+    // creep forward until the sensor says grab, or the time runs out
     uint32_t start = pros::millis();
-    pros::Task armTask([=]() {
-        // same prediction + grab as L1Button() in main.cpp
-        constexpr int    GRAB_DIST_MM = 50; // minimum dist
-        constexpr double CLAW_CLOSE_MS = 40; // how long it takes to actually close
-        constexpr int    PREDICT_MAX_MM = 304; // a distance close enough for readings ~ 12 inches
-        constexpr double MIN_APPROACH = 0.05; // m/s, ignore noise below this
+    while (pros::millis() - start < (uint32_t)timeoutMs && !shouldClose()) {
+        chassis.arcade(40, 0);
+        pros::delay(10);
+    }
+    chassis.arcade(0, 0);
 
-        // true if the object will be in the claw by the time the pneumatics finish closing
-        auto shouldClose = [&]() {
-            int dist = clawSensor.get_distance();
-            if (dist <= 0 || dist >= 9999) return false;   // no object / error
-            if (dist <= GRAB_DIST_MM) return true;
-            if (dist > PREDICT_MAX_MM) return false;
-            double approach =  clawSensor.get_object_velocity();
-            if (approach == PROS_ERR_F || !std::isfinite(approach)) return false;
-            if (approach < MIN_APPROACH) return false;
-            return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS; // ms until it reaches grab point
-        };
+    // grab either way, so a missed sensor reading still closes the claw (true = closed)
+    clawBool = true;
+    claw.set_value(clawBool);
+    pros::delay(CLAW_CLOSE_MS + liftDelayMs); // always wait for the claw to close, plus any extra
 
-        while (pros::millis() - start < (uint32_t)timeoutMs) {
-            chassis.arcade(40,0);
-            if (shouldClose()) {
-                chassis.cancelAllMotions();
-                chassis.arcade(0, 0);
-                // grab: close (false = closed, same as main.cpp), wait, lift, done
-                claw.set_value(false);
-                clawBool = false;
-                pros::delay(CLAW_CLOSE_MS + liftDelayMs); // always wait for the claw to close, plus any extra
-                moveCascadeTo(cascadeLift);
-                break;
-            }
-            pros::delay(10);
-            }
-        chassis.arcade(0, 0); // stop driving if it timed out without grabbing
-        });
+    pros::Task liftTask([=]() { moveCascadeTo(cascadeLift); });
 
 }
 
 void closeClawReg(){
-    claw.set_value(false);
-    clawBool = false;
+    clawBool = true; // true = closed
+    claw.set_value(clawBool);
     moveCascadeTo(GRAB_LIFT_IN);
 }
 
@@ -141,42 +147,53 @@ void toggleAuto(int timeoutMs = 1000) {
 
 void movementNearSide(){
     //Setting up inital Pos
+    clawBool=true;
+    claw.set_value(clawBool);
     chassis.setPose(-63, 0, 90);
     // distanceReset(90, false, true);
-
     //Toggling
-    toggleAuto(1000);
-    moveCascadeTo(justPinAlliance, 500);
-
+    toggleAuto(2000);
+    moveCascadeTo(justPinAlliance-4, 500);
+    // pros::delay(10000);
     // Scoring first pin
-    chassis.turnToPoint(-56, 0, 500);
-    chassis.moveToPoint(-56, 0, 500, {.minSpeed = 127});
-
-    chassis.moveToPoint(-47, -16, 500, {}, false);
+    chassis.turnToPoint(-58, 0, 500);
+    chassis.moveToPoint(-58, 0, 500, {.minSpeed = 127});
+    // pros::delay(5000);
+    chassis.moveToPoint(-49, -16, 1000, {}, false);//y is really off
     openClaw(100);
-
+    chassis.arcade(-127,0);
+    pros::delay(200);
+    // pros::delay(5000);
     // Getting out of way
-    chassis.moveToPoint(-52, -8, 500, {.forwards = false, .minSpeed = 127});
-
+    // chassis.moveToPoint(-52, -8, 500, {.forwards = false, .minSpeed = 100});
+    // pros::delay(5000);
     // Getting first pin/cup stack
-    chassis.turnToPoint(-28, -21, 500);
-    chassis.moveToPoint(-28, -21, 500);
+    chassis.turnToPoint(-28, -17, 1000);
+    chassis.moveToPoint(-28, -17, 1500, {}, {false});
+    // pros::delay(5000);
     closeClawSearching(stack1Alliance);
-
+    // pros::delay(5000);
+    // moveCascadeTo(justPinAlliance+4, 500);
     // Going back to goal
-    chassis.turnToPoint(-41, -24, 500);
-    chassis.moveToPoint(-41, -24, 500);
-    openClaw();
-
+    // pros::delay(50000);
+    chassis.turnToPoint(-39, -19, 1000);
+    // pros::delay(20000);
+    chassis.moveToPoint(-39, -19, 2000,{}, false);//high is curvier
+    openClaw(100);
+    moveCascadeTo(0);
+    // pros::delay(5000);
     // Getting second pin/cup stack & scoring
     chassis.moveToPoint(-31, -31, 500, {.forwards = false});
     chassis.turnToPoint(-43, -43, 500);
-    chassis.moveToPoint(-43, -43, 500);
+    chassis.moveToPoint(-42, -42, 1000 , {}, {false});
     closeClawSearching(stack2Alliance);
-
+    // moveCascadeTo(justPinAlliance+8, 500);
+    // pros::delay(5000);
     chassis.turnToPoint(-47, -30, 500);
-    chassis.moveToPoint(-47, -30, 500);
+    chassis.moveToPoint(-47, -30, 1000);
+    pros::delay(500);
     openClaw();
+    // pros::delay(5000);
 }
 
 void resettingForSkillsFirstGoal(int height){
@@ -256,13 +273,13 @@ void NearSideAutonOneStack() {
     chassis.turnToPoint(-68, -23, 500);
     chassis.moveToPoint(-68, -23, 500, {}, false);
     closeClawReg();
-    moveCascadeTo(stack3Alliance, 1000);
+    
 
     chassis.turnToPoint(-47, -38, 500, {.forwards = false});
-    chassis.moveToPoint(-47, -38, 500, {.forwards = false});
-
-    chassis.turnToPoint(-47, -37, 500);
-    chassis.moveToPoint(-47, -37, 500, {}, false);
+    chassis.moveToPoint(-47, -38, 1000, {.forwards = false});
+    moveCascadeTo(stack3Alliance, 1000);
+    chassis.turnToPoint(-46, -29, 500);
+    chassis.moveToPoint(-46, -29, 1000, {}, false);
     openClaw(250);
 }
 
