@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "localization/localizer.hpp"
 #include "robot.h"
@@ -58,6 +59,27 @@ void startUkf() {
         cfg.odom.verticalWheelRight = vertical_tracking_wheel.getOffset();
         cfg.odom.horizontalWheelForward = horizontal_tracking_wheel.getOffset();
         loc::Localizer localizer(cfg, loc::Tuning{});
+        // Same filter fed no distance readings: pure odometry with the same motion model, so the
+        // terminal can show how far the distance sensors have moved the pose from odom alone.
+        loc::Localizer odomOnly(cfg, loc::Tuning{});
+
+        // ---- terminal: what this run is configured with, so a pasted log explains itself
+        {
+            const loc::Tuning& t = localizer.tuning();
+            std::printf("[ukf cfg] wheels: vertical right %.2f, horizontal forward %.2f  field half %.2f\n",
+                        cfg.odom.verticalWheelRight, cfg.odom.horizontalWheelForward, cfg.fieldHalf);
+            for (int i = 0; i < localizer.sensorCount(); i++) {
+                const loc::DistanceSensorConfig& s = cfg.sensors[i];
+                std::printf("[ukf cfg] sensor %-5s right %.2f forward %.2f angle %.0f maxRange %.0f\n", s.name,
+                            s.right, s.forward, s.angleDeg, s.maxRange);
+            }
+            std::printf("[ukf cfg] wheelVarPerRad %.1f\n", t.wheelVarPerRad);
+            std::printf("[ukf cfg] wheelVarPerInch %.4f minPositionSigma %.2f distSigma %.2f/%.3f angleGain %.1f "
+                        "maxIncidence %.0f gate %.1f lost %dms x%d  speedGate %.0fin/s %.0fdeg/s %dms\n",
+                        t.wheelVarPerInch, t.minPositionSigma, t.distSigmaMin, t.distSigmaFrac, t.angleSigmaGain,
+                        t.maxIncidenceDeg, t.gateSigmas, t.lostMs, t.lostMinSensors, t.maxSpeedInPerS,
+                        t.maxTurnRateDegPerS, t.settleMs);
+        }
 
         pros::Distance* devices[loc::kMaxSensors] = {};
         for (int i = 0; i < localizer.sensorCount(); i++) {
@@ -72,6 +94,7 @@ void startUkf() {
 
         lemlib::Pose written = chassis.getPose();
         localizer.reset(written.x, written.y, written.theta, kResetSigmaIn, kResetSigmaDeg);
+        odomOnly.reset(written.x, written.y, written.theta, kResetSigmaIn, kResetSigmaDeg);
 
         loc::RawInputs prev;
         bool havePrev = false;
@@ -116,6 +139,11 @@ void startUkf() {
             havePrev = true;
 
             localizer.step(in);
+            {
+                loc::RawInputs blind = in;
+                for (int i = 0; i < loc::kMaxSensors; i++) blind.distanceMm[i] = loc::kDistanceNothing;
+                odomOnly.step(blind);
+            }
             const char* event = "";
 
             lemlib::Pose lem = chassis.getPose();
@@ -123,21 +151,23 @@ void startUkf() {
                 // Paused: LemLib's odometry runs on its own. Keep the filter sitting on LemLib's
                 // pose so it picks up from there when it's turned back on.
                 localizer.reset(lem.x, lem.y, lem.theta, kResetSigmaIn, kResetSigmaDeg);
+                odomOnly.reset(lem.x, lem.y, lem.theta, kResetSigmaIn, kResetSigmaDeg);
                 written = lem;
                 event = "paused";
             } else if (std::hypot(lem.x - expectX, lem.y - expectY) > kExternalJumpIn ||
                        std::fabs(wrap180(lem.theta - expectH)) > kExternalJumpDeg) {
                 localizer.reset(lem.x, lem.y, lem.theta, kResetSigmaIn, kResetSigmaDeg);
+                odomOnly.reset(lem.x, lem.y, lem.theta, kResetSigmaIn, kResetSigmaDeg);
                 written = lem;
                 event = "external setPose";
             } else {
                 // Keep LemLib's turn count (its heading isn't wrapped to 0-360).
                 double theta = lem.theta + wrap180(localizer.headingDeg() - lem.theta);
                 chassis.setPose(localizer.x(), localizer.y(), theta);
-                // how far the distance sensors moved the pose this step (vs odometry alone)
-                termDx += localizer.x() - expectX;
-                termDy += localizer.y() - expectY;
-                termDh += wrap180(theta - expectH);
+                // how far the distance sensors moved the pose this step
+                termDx += localizer.report().corrX;
+                termDy += localizer.report().corrY;
+                termDh += localizer.report().corrHeadingDeg;
                 written = {(float)localizer.x(), (float)localizer.y(), (float)theta};
                 if (localizer.report().recovered) event = "lost recovery";
             }
@@ -149,7 +179,12 @@ void startUkf() {
 
             usedRecently += localizer.report().used;
 
-            // ---- PROS terminal: one line every 100 ms while moving (every 1 s when parked)
+            // ---- PROS terminal ------------------------------------------------------------
+            // [ukf]    every 100 ms while moving (1 s parked): gate, what the sensors did, pose
+            //          vs odom-only pose, uncertainty
+            // [sens]   same rate: every sensor's raw reading, status, and what the filter expected
+            // [move]   when each chassis motion ends: how long it took and where it ended
+            // [event]  setPose / pause / lost recovery, the moment they happen
             {
                 const loc::StepReport& r = localizer.report();
                 for (int i = 0; i < localizer.sensorCount(); i++) {
@@ -159,17 +194,68 @@ void startUkf() {
                     else if (st == loc::SensorStatus::Moving || st == loc::SensorStatus::Turning) termMoving++, termOffered++;
                 }
                 termMaxSpeed = std::fmax(termMaxSpeed, r.speedInPerS);
+                double t = in.timeMs / 1000.0;
+
+                if (event[0] && std::strcmp(event, "paused") != 0) {
+                    std::printf("[event] %6.2fs %s  pose %6.1f %6.1f %6.1f\n", t, event, localizer.x(), localizer.y(),
+                                localizer.headingDeg());
+                }
+
+                // motion end
+                static bool wasMoving = false;
+                static std::uint32_t moveStartMs = 0;
+                bool moving = chassis.isInMotion();
+                if (moving && !wasMoving) moveStartMs = in.timeMs;
+                if (!moving && wasMoving) {
+                    std::printf("[move]  %6.2fs ended after %.2fs  pose %6.1f %6.1f %6.1f  odom-only %6.1f %6.1f  "
+                                "speed %.1f\n",
+                                t, (in.timeMs - moveStartMs) / 1000.0, localizer.x(), localizer.y(),
+                                localizer.headingDeg(), odomOnly.x(), odomOnly.y(), r.speedInPerS);
+                }
+                wasMoving = moving;
+
                 if (r.speedInPerS > 1 || r.turnRateDegPerS > 5) lastFastMs = in.timeMs;
                 bool active = in.timeMs - lastFastMs < 1000;
-                std::uint32_t every = active ? 100 : 1000;
+                // The PROS terminal drops and garbles output if it comes too fast, so: one combined,
+                // compact line, built in a buffer and sent with a single call, at most every 250 ms.
+                std::uint32_t every = active ? 250 : 1000;
                 if (ukfEnabled && in.timeMs - termLastMs >= every) {
-                    if (termOffered > 0 || event[0]) {
-                        std::printf("[ukf] %6.2fs  v%5.1f  gate %-6s used %2d  blocked(moving) %2d  gated %2d  "
-                                    "corr x%+5.2f y%+5.2f h%+5.2f  pose %6.1f %6.1f %6.1f %s\n",
-                                    in.timeMs / 1000.0, termMaxSpeed, r.settled ? "open" : "closed", termUsed,
-                                    termMoving, termGated, termDx, termDy, termDh, localizer.x(), localizer.y(),
-                                    localizer.headingDeg(), event);
+                    const double(&P)[3][3] = localizer.filter().covariance();
+                    char line[320];
+                    int n = std::snprintf(line, sizeof line,
+                                          "[ukf] %.2f v%.0f %s u%d m%d g%d corr %+.1f %+.1f pose %.1f %.1f %.1f "
+                                          "+-%.1f odom %.1f %.1f",
+                                          t, termMaxSpeed, r.settled ? "OPEN" : "shut", termUsed, termMoving,
+                                          termGated, termDx, termDy, localizer.x(), localizer.y(),
+                                          localizer.headingDeg(), std::sqrt(P[0][0] + P[1][1]), odomOnly.x(),
+                                          odomOnly.y());
+                    // each sensor: name initial, reading (--- = none), expected, status code
+                    //   u used  G gated  m moving  t turning  o out of range  c low confidence
+                    //   n no reading  w waiting  s steep
+                    for (int i = 0; i < localizer.sensorCount() && n < (int)sizeof line - 32; i++) {
+                        int mm = in.distanceMm[i];
+                        loc::RayHit hit = localizer.filter().expected(localizer.filter().state(), i);
+                        char code = '?';
+                        switch (r.status[i]) {
+                            case loc::SensorStatus::Used: code = 'u'; break;
+                            case loc::SensorStatus::NoReading: code = 'n'; break;
+                            case loc::SensorStatus::LowConfidence: code = 'c'; break;
+                            case loc::SensorStatus::OutOfRange: code = 'o'; break;
+                            case loc::SensorStatus::Waiting: code = 'w'; break;
+                            case loc::SensorStatus::Turning: code = 't'; break;
+                            case loc::SensorStatus::Moving: code = 'm'; break;
+                            case loc::SensorStatus::Steep: code = 's'; break;
+                            case loc::SensorStatus::Gated: code = 'G'; break;
+                        }
+                        if (mm <= 0 || mm >= loc::kDistanceNothing)
+                            n += std::snprintf(line + n, sizeof line - n, " | %c --- e%.1f %c", cfg.sensors[i].name[0],
+                                               hit.distance, code);
+                        else
+                            n += std::snprintf(line + n, sizeof line - n, " | %c %.1f e%.1f %c", cfg.sensors[i].name[0],
+                                               mm / 25.4, hit.distance, code);
                     }
+                    std::puts(line);
+
                     termUsed = termGated = termMoving = termOffered = 0;
                     termDx = termDy = termDh = termMaxSpeed = 0;
                     termLastMs = in.timeMs;

@@ -59,6 +59,7 @@ struct StepReport {
     double turnRateDegPerS = 0; // smoothed
     double speedInPerS = 0;     // smoothed
     bool settled = false;       // speed gate open: readings can be used this step
+    double corrX = 0, corrY = 0, corrHeadingDeg = 0; // what the distance sensors changed this step
 };
 
 class Localizer {

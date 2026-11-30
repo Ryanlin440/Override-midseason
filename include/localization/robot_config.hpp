@@ -55,7 +55,12 @@ struct Tuning {
     // Odometry error grows with how far the robot moves, not with time, and its VARIANCE (not its
     // sigma) is proportional to the distance. That way it doesn't depend on the loop period.
     // Same idea as FUSE_Q_PER_INCH in distance_reset.cpp.
-    double wheelVarPerInch = 0.005;  // in^2 per inch rolled: measured 1 in off after 96 in out and back (1^2 / 192)
+    // Push test gave 0.005 (1 in off after 192 in); a real auto drifts a bit more. 0.01 = ~1 in
+    // after 100 in. (0.02 and wheelVarPerRad = 4 were tuned while a rubber band was caught in a
+    // tracking wheel; with the wheel fixed, odom matches the walls to ~0.5 in at stops.)
+    double wheelVarPerInch = 0.01;   // in^2 per inch rolled
+    // Extra position error per radian turned, if the tracking wheels skid on fast spins. 0 = none.
+    double wheelVarPerRad = 0;
     double wheelFloorSigma = 0.0005; // inches per step, so a parked robot still has a little noise
     // The filter never gets more sure of x/y than this. Without it, a parked or slow robot gets so
     // confident that a new error (a bump, wheel slip) takes many seconds to correct.
@@ -96,10 +101,12 @@ struct Tuning {
     int settleMs = 60;              // and wait this long after slowing down, so lagged readings clear
 
     // Outlier handling: a reading this many sigmas from what the filter expects is skipped
-    // (another robot or a game element in the way). If one sensor's readings get skipped for
+    // (another robot or a game element in the way). If lostMinSensors sensors all get skipped for
     // lostMs straight, the filter assumes it is the one that's wrong and widens its uncertainty.
     double gateSigmas = 3;
-    int lostMs = 1000; // ms one sensor must disagree before the filter gives in to it
+    int lostMs = 1000;      // ms the sensors must keep disagreeing before the filter gives in
+    int lostMinSensors = 2; // how many must disagree at once before the filter gives in. With a
+                            // healthy odom, one sensor disagreeing is usually an object in the way.
     double lostPositionInflation = 25; // position variance multiplier
     double lostHeadingInflation = 1;   // 1 = leave heading alone; the IMU is better at it than three beams
 
@@ -116,9 +123,13 @@ inline RobotConfig littleX() {
 
     //            name     right   forward  angle  maxRange
     c.sensors = {
-        {"front",  -3.75,    .4+1.25,     0},
-        {"right",  3.55,   -.5,   90,    70}, // reads fine at 1750 mm (69 in)
-        {"left",  -3.15-.46,   -.5,   270,   50}, // reads badly far away too (conf ~10 at 75 in)
+        // All capped at 36 in: past that, autos showed the beams hitting goals/stacks instead of the
+        // wall (front sensor through the stack it's driving to). Close walls only, where readings
+        // are also most accurate. Physical limits if you ever raise them: right fine to 69 in,
+        // left bad past ~50 in.
+        {"front",  -3.75,    .4+1.25,     0,   36},
+        {"right",  3.55,   -.5,   90,    36},
+        {"left",  -3.15-.46,   -.5,   270,   36},
     };
 
     c.odom.verticalWheelRight = -0.55;   // vertical_tracking_wheel in main.cpp

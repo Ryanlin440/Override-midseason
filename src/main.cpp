@@ -23,7 +23,7 @@ pros::MotorGroup left_motors({-20, -19, 18}, pros::MotorGearset::blue);
 // drivetrain settings
 lemlib::Drivetrain drivetrain(&left_motors, // left motor group
                               &right_motors, // right motor group
-                              12.6, // 10 inch track width
+                              8.7, // 10 inch track width
                               lemlib::Omniwheel::NEW_275, // using new 4" omnis
                               450, // drivetrain rpm is 360
                               2 // horizontal drift is 2 (for now)
@@ -49,6 +49,8 @@ pros::Rotation horizontal_rotation_sensor(-9);
 // Measured: the wheels read 102 in over a 96 in push with NEW_2 (2.125), so 2.125 * 96/102 = 2.0.
 // To re-measure: push a known distance, new diameter = this one * actual / read.
 constexpr float TRACKING_WHEEL_DIAMETER = 2.0f;
+// lemlib::TrackingWheel ohh(&vertical_rotation_sensor, lemlib::Omniwheel::NEW_2); //////////    check this later
+
 lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
 lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 

@@ -156,10 +156,10 @@ void movementNearSide(){
     moveCascadeTo(justPinAlliance-4, 500);
     // pros::delay(10000);
     // Scoring first pin
-    chassis.turnToPoint(-58, 0, 500);
-    chassis.moveToPoint(-58, 0, 500, {.minSpeed = 127});
+    chassis.turnToPoint(-59, 0, 500);
+    chassis.moveToPoint(-59, 0, 500, {.minSpeed = 127});
     // pros::delay(5000);
-    chassis.moveToPoint(-49, -16, 1000, {}, false);//y is really off
+    chassis.moveToPoint(-50, -16, 1000, {}, false);//y is really off
     openClaw(100);
     chassis.arcade(-127,0);
     pros::delay(200);
@@ -168,29 +168,31 @@ void movementNearSide(){
     // chassis.moveToPoint(-52, -8, 500, {.forwards = false, .minSpeed = 100});
     // pros::delay(5000);
     // Getting first pin/cup stack
-    chassis.turnToPoint(-28, -17, 1000);
-    chassis.moveToPoint(-28, -17, 1500, {}, {false});
+    chassis.turnToPoint(-27, -17, 1000);
+    chassis.moveToPoint(-27, -17, 1500, {.earlyExitRange=3}, {false});
     // pros::delay(5000);
     closeClawSearching(stack1Alliance);
     // pros::delay(5000);
     // moveCascadeTo(justPinAlliance+4, 500);
     // Going back to goal
     // pros::delay(50000);
-    chassis.turnToPoint(-39, -19, 1000);
+    chassis.turnToPoint(-42, -19, 1000);
     // pros::delay(20000);
-    chassis.moveToPoint(-39, -19, 2000,{}, false);//high is curvier
+    chassis.moveToPoint(-42, -19, 2000,{}, false);//high is curvier
     openClaw(100);
     moveCascadeTo(0);
     // pros::delay(5000);
     // Getting second pin/cup stack & scoring
-    chassis.moveToPoint(-31, -31, 500, {.forwards = false});
-    chassis.turnToPoint(-43, -43, 500);
-    chassis.moveToPoint(-42, -42, 1000 , {}, {false});
+    chassis.arcade(-127,0);
+    pros::delay(200);
+
+    chassis.turnToPoint(-44, -39, 500);
+    chassis.moveToPoint(-44, -39, 1000 , {.earlyExitRange=2}, {false});
     closeClawSearching(stack2Alliance);
     // moveCascadeTo(justPinAlliance+8, 500);
     // pros::delay(5000);
-    chassis.turnToPoint(-47, -30, 500);
-    chassis.moveToPoint(-47, -30, 1000);
+    chassis.turnToPoint(-46, -28, 500);
+    chassis.moveToPoint(-46, -28, 1000);
     pros::delay(500);
     openClaw();
     // pros::delay(5000);
@@ -278,8 +280,8 @@ void NearSideAutonOneStack() {
     chassis.turnToPoint(-47, -38, 500, {.forwards = false});
     chassis.moveToPoint(-47, -38, 1000, {.forwards = false});
     moveCascadeTo(stack3Alliance, 1000);
-    chassis.turnToPoint(-46, -29, 500);
-    chassis.moveToPoint(-46, -29, 1000, {}, false);
+    chassis.turnToPoint(-46, -27, 500);
+    chassis.moveToPoint(-46, -27, 1000, {}, false);
     openClaw(250);
 }
 

@@ -96,10 +96,12 @@ void Localizer::step(const RawInputs& in) {
     double varTurn = tuning_.imuVarPerRad * std::fabs(dTheta);
     double varTheta = varTurn + drift * drift * dt;
     double floor2 = tuning_.wheelFloorSigma * tuning_.wheelFloorSigma;
-    double varForward = tuning_.wheelVarPerInch * std::fabs(dV) + floor2 + vRight * vRight * varTurn;
-    double varLateral = tuning_.wheelVarPerInch * std::fabs(dH) + floor2 + hForward * hForward * varTurn;
+    double varSpin = tuning_.wheelVarPerRad * std::fabs(dTheta); // tracking wheels skid on fast spins
+    double varForward = tuning_.wheelVarPerInch * std::fabs(dV) + floor2 + vRight * vRight * varTurn + varSpin;
+    double varLateral = tuning_.wheelVarPerInch * std::fabs(dH) + floor2 + hForward * hForward * varTurn + varSpin;
     double before[3] = {ukf_.state()[0], ukf_.state()[1], ukf_.state()[2]};
     ukf_.predict(forward, lateral, dTheta, std::sqrt(varForward), std::sqrt(varLateral), std::sqrt(varTheta));
+    const double predicted[3] = {ukf_.state()[0], ukf_.state()[1], ukf_.state()[2]};
 
     // Speed gate. Smoothed over ~50 ms so one noisy step doesn't open or close it.
     constexpr double kSmooth = 0.2;
@@ -178,12 +180,17 @@ void Localizer::step(const RawInputs& in) {
         }
     }
     report_.used = stats.used;
+    // how far the distance sensors moved the pose this step (LemLib units; heading + = clockwise)
+    report_.corrX = ukf_.state()[0] - predicted[0];
+    report_.corrY = ukf_.state()[1] - predicted[1];
+    report_.corrHeadingDeg = -radToDeg(normalizeAngle(ukf_.state()[2] - predicted[2]));
 
-    // Lost-filter recovery. A reading that's gated once is probably something in the way. But if
-    // ONE sensor's readings keep getting gated for lostMs straight, the filter is probably the one
-    // that's wrong, and a plain gate would reject the truth forever. Widen the uncertainty so it
-    // can re-lock. This is per sensor on purpose: the front sensor is often the only one that
-    // sees its wall, so waiting for most sensors to disagree would never fix that axis.
+    // Lost-filter recovery. A reading that's gated once is probably something in the way. If
+    // several sensors keep getting gated for lostMs at the same time, the filter is probably the
+    // one that's wrong, and a plain gate would reject the truth forever, so widen the uncertainty
+    // and let it re-lock. One sensor on its own is NOT enough: in autos a lone disagreeing sensor
+    // was almost always looking at a goal or stack, and giving in to it jumped the pose 8 in.
+    int lostSensors = 0;
     for (int k = 0; k < count; k++) {
         int i = sensorOf[k];
         if (stats.verdict[k] == Verdict::Used) {
@@ -195,9 +202,13 @@ void Localizer::step(const RawInputs& in) {
                 gatedSinceMs_[i] = in.timeMs;
             }
             lastGatedMs_[i] = in.timeMs;
-            if (in.timeMs - gatedSinceMs_[i] >= (std::uint32_t)tuning_.lostMs) report_.recovered = true;
         }
     }
+    for (int i = 0; i < sensorCount_; i++) {
+        bool stillGated = gatedRun_[i] && in.timeMs - lastGatedMs_[i] <= 200;
+        if (stillGated && in.timeMs - gatedSinceMs_[i] >= (std::uint32_t)tuning_.lostMs) lostSensors++;
+    }
+    report_.recovered = lostSensors >= std::max(1, tuning_.lostMinSensors);
     if (report_.recovered) {
         ukf_.inflate(tuning_.lostPositionInflation, tuning_.lostHeadingInflation);
         for (int i = 0; i < sensorCount_; i++) gatedRun_[i] = false;
