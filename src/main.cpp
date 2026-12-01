@@ -67,8 +67,8 @@ bool clawBool = false; // false = open, true = closed
 pros::adi::DigitalOut claw(4, clawBool);
 pros::Distance clawSensor(17);
 
-pros::adi::DigitalOut toucherLeft(2, true);
-pros::adi::DigitalOut toucherRight(1, false); ///////////////////
+pros::adi::DigitalOut toucherLeft(2, false);
+pros::adi::DigitalOut toucherRight(1, false);
 
 pros::adi::DigitalOut wedge(3, false);
 bool wedgeBool = false;

@@ -176,23 +176,23 @@ void movementNearSide(){
     chassis.arcade(-127,0);
     pros::delay(100);
     // Getting first pin/cup stack
-    chassis.turnToPoint(-29, -18, 1000);
-    chassis.moveToPoint(-29, -18, 1500, {.earlyExitRange=7}, false);
+    chassis.turnToPoint(-29, -17, 1000);
+    chassis.moveToPoint(-29, -17, 1500, {.earlyExitRange=7}, false);
     closeClawSearching(stack1Alliance);
-    chassis.turnToPoint(-42, -23, 1000);
-    chassis.moveToPoint(-42, -23, 2000, {}, false);//high is curvier
+    chassis.turnToPoint(-42, -20, 1000);
+    chassis.moveToPoint(-42, -20, 2000, {}, false);//high is curvier
     openClaw(200);
     moveCascadeTo(0);
     // Getting second pin/cup stack & scoring
     chassis.arcade(-127,0);
     pros::delay(300);
     
-    chassis.turnToPoint(-40, -39, 500);
-    chassis.moveToPoint(-40, -39, 1000 , {.earlyExitRange=1}, false);
-    closeClawSearching(stack2Alliance);
-    chassis.turnToPoint(-46, -28, 500);
-    chassis.moveToPoint(-46, -28, 1000);
-    pros::delay(500);
+    chassis.turnToPoint(-42, -39, 500);
+    chassis.moveToPoint(-42, -39, 1000 , {.earlyExitRange=1}, false);
+    closeClawSearching(stack3Alliance);
+    chassis.turnToPoint(-45, -24, 500);
+    pros::delay(1000);
+    chassis.moveToPoint(-45, -24, 1000);
     openClaw(200);
 }
 
@@ -267,19 +267,19 @@ void NearSideAutonOneStack() {
 
     // Getting third pin/cup stack from wall & scoring
     chassis.moveToPoint(-47, -38, 500, {.forwards = false});
-    chassis.turnToPoint(-58, -29, 500);
-    chassis.moveToPoint(-58, -29, 500);
+    chassis.turnToPoint(-58, -28, 500);
+    chassis.moveToPoint(-58, -28, 500);
 
     chassis.turnToPoint(-68, -23, 500);
     chassis.moveToPoint(-68, -23, 500, {}, false);
     closeClawReg();
     
 
-    chassis.turnToPoint(-47, -38, 500, {.forwards = false});
-    chassis.moveToPoint(-47, -38, 500, {.forwards = false});
+    chassis.turnToPoint(-47, -33, 500, {.forwards = false});
+    chassis.moveToPoint(-47, -33, 500, {.forwards = false});
     moveCascadeTo(stack4Alliance, 1000);
     // chassis.turnToPoint(-46, -27, 500);
-    chassis.moveToPoint(-46, -27, 1000, {}, false);
+    chassis.moveToPoint(-45, -27, 1000, {}, false);
     openClaw(250);
 }
 
@@ -293,14 +293,14 @@ void FarSideAutonAWP() {
     moveCascadeTo(justPinAlliance, 500);
 
     // Scoring first pin
-    chassis.turnToPoint(0, -56, 500);
-    chassis.moveToPoint(0, -56, 500, {.minSpeed = 127});
-
-    chassis.moveToPoint(-16, -47, 500, {}, false);
-    openClaw(100);
+    chassis.turnToPoint(0, -59, 500);
+    chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
+    chassis.moveToPoint(-16, -50, 1000, {}, false);//y is really off
+    openClaw(200);
 
     // Getting out of way
-    chassis.moveToPoint(-8, -47, 500, {.forwards = false, .minSpeed = 127});
+    chassis.arcade(-127,0);
+    pros::delay(100);
 
     // Getting in position for wall stack
     chassis.turnToPoint(-23, -60, 500);
@@ -309,16 +309,17 @@ void FarSideAutonAWP() {
     // Getting wall stack
     chassis.turnToPoint(-24, -65, 500);
     chassis.moveToPoint(-24, -65, 500, {}, false);
+    chassis.swingToHeading(190, DriveSide::LEFT, 1000, {}, false);
     closeClawReg();
 
     // Clearing
-    chassis.turnToPoint(0, -47, 500, {.forwards = false});
-    chassis.moveToPoint(0, -47, 500, {.forwards = false});
+    chassis.turnToPoint(0, -51, 500, {.forwards = false});
+    chassis.moveToPoint(0, -51, 500, {.forwards = false});
     moveCascadeTo(stack1Neutral, 500);
 
     // Going to goal & scoring
-    chassis.turnToPoint(16, -47, 500);
-    chassis.moveToPoint(16, -47, 500, {}, false);
+    chassis.turnToPoint(18, -47, 500);
+    chassis.moveToPoint(18, -47, 500, {}, false);
     openClaw(250);
 
     // ---------- The reverse-----------
@@ -333,16 +334,18 @@ void FarSideAutonAWP() {
     // Getting wall stack
     chassis.turnToPoint(24, -65, 500);
     chassis.moveToPoint(24, -65, 500, {}, false);
+    chassis.swingToHeading(170, DriveSide::RIGHT, 1000, {}, false);
+
     closeClawReg();
 
     // Clearing
-    chassis.turnToPoint(0, -47, 500, {.forwards = false});
-    chassis.moveToPoint(0, -47, 500, {.forwards = false});
+    chassis.turnToPoint(0, -51, 500, {.forwards = false});
+    chassis.moveToPoint(0, -51, 500, {.forwards = false});
     moveCascadeTo(stack1Alliance, 500);
 
     // Going to goal & scoring
-    chassis.turnToPoint(-16, -47, 500);
-    chassis.moveToPoint(-16, -47, 500, {}, false);
+    chassis.turnToPoint(-18, -47, 500);
+    chassis.moveToPoint(-18, -47, 500, {}, false);
     openClaw(250);
 
     // Clearing for middle stack
@@ -355,7 +358,7 @@ void FarSideAutonAWP() {
 
     // Going to last goal
     chassis.turnToPoint(-47, 16, 500);
-    chassis.moveToPoint(-47, 16, 500, {}, false);
+    chassis.moveToPoint(-47, 16, 5000, {}, false);
     openClaw(250);
 
     // Toggling
