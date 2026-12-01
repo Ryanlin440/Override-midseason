@@ -5,6 +5,7 @@
 #include "pros/llemu.hpp"
 #include "pros/motors.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 
@@ -12,8 +13,8 @@
 // Constants
 // ---------------------------------------------------------------------------
 
-// Tune from 3in -4in
-double heightClearance = 3.5;
+// Tune from 2in -4in
+double heightClearance = 4;
 int waitTimeClearingMatchloader = 200;
 
 // Stack Heights
@@ -44,11 +45,18 @@ double stack4Middle = 30.453 + heightClearance;
 // Helper functions for robot mechanics
 // ---------------------------------------------------------------------------
 
+// Bumped by every new cascade command. A command that sees it change stops, so a background
+// lift (closeClawSearching) never fights the next openClaw()/moveCascadeTo() - newest one wins.
+static std::atomic<uint32_t> cascadeOwner{0};
+
 void moveCascadeTo(double targetInches, int timeoutMs) {
+    uint32_t me = ++cascadeOwner;
     cascade_pid.reset();
     uint32_t start = pros::millis();
 
     while (true) {
+        if (cascadeOwner != me) return; // a newer cascade command took over
+
         float current_pos_inches = getCascadeInches();
         float error = targetInches - current_pos_inches;
         float output = cascade_pid.update(error);
@@ -71,7 +79,8 @@ void moveCascadeTo(double targetInches, int timeoutMs) {
     }
 }
 
-void openClaw(int lowerMs = 250) {
+void openClaw(int lowerMs = 450) {
+    ++cascadeOwner; // stop a background lift that's still running
     uint32_t start = pros::millis();
     while (pros::millis() - start < (uint32_t)lowerMs) {
         cascade.move(getCascadeInches() > 0.011 ? cascadeDownSpeed() : 0); // go down, stop at the bottom
@@ -84,8 +93,8 @@ void openClaw(int lowerMs = 250) {
 };
 
 // Creeps forward until the claw sensor sees something (or timeoutMs runs out), then closes the
-// claw either way. Blocks until the claw is closed, so the next drive move waits for the grab;
-// only the lift runs in the background, so the robot can drive while the cascade goes up.
+// claw either way and returns right away. The wait for the claw to close and the lift both run
+// in a background task, so the next drive move starts immediately while the cascade goes up.
 void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, int timeoutMs = 500) {
     // same prediction + grab as L1Button() in main.cpp
     constexpr int    GRAB_DIST_MM = 50; // minimum dist
@@ -119,10 +128,14 @@ void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, 
     // grab either way, so a missed sensor reading still closes the claw (true = closed)
     clawBool = true;
     claw.set_value(clawBool);
-    pros::delay(CLAW_CLOSE_MS + liftDelayMs); // always wait for the claw to close, plus any extra
 
-    pros::Task liftTask([=]() { moveCascadeTo(cascadeLift); });
-
+    // lift in the background so the drivetrain is free right away
+    uint32_t me = ++cascadeOwner; // claim the cascade now
+    pros::Task liftTask([=]() {
+        pros::delay(CLAW_CLOSE_MS + liftDelayMs); // wait for the claw to close, plus any extra
+        if (cascadeOwner != me) return; // something else moved the cascade during the wait
+        moveCascadeTo(cascadeLift);
+    });
 }
 
 void closeClawReg(){
@@ -153,49 +166,34 @@ void movementNearSide(){
     // distanceReset(90, false, true);
     //Toggling
     toggleAuto(2000);
-    moveCascadeTo(justPinAlliance-4, 500);
-    // pros::delay(10000);
+    moveCascadeTo(justPinAlliance, 500);
     // Scoring first pin
     chassis.turnToPoint(-59, 0, 500);
     chassis.moveToPoint(-59, 0, 500, {.minSpeed = 127});
-    // pros::delay(5000);
     chassis.moveToPoint(-50, -16, 1000, {}, false);//y is really off
-    openClaw(100);
-    chassis.arcade(-127,0);
-    pros::delay(200);
-    // pros::delay(5000);
+    openClaw(200);
     // Getting out of way
-    // chassis.moveToPoint(-52, -8, 500, {.forwards = false, .minSpeed = 100});
-    // pros::delay(5000);
+    chassis.arcade(-127,0);
+    pros::delay(100);
     // Getting first pin/cup stack
-    chassis.turnToPoint(-27, -17, 1000);
-    chassis.moveToPoint(-27, -17, 1500, {.earlyExitRange=3}, {false});
-    // pros::delay(5000);
+    chassis.turnToPoint(-29, -18, 1000);
+    chassis.moveToPoint(-29, -18, 1500, {.earlyExitRange=7}, false);
     closeClawSearching(stack1Alliance);
-    // pros::delay(5000);
-    // moveCascadeTo(justPinAlliance+4, 500);
-    // Going back to goal
-    // pros::delay(50000);
-    chassis.turnToPoint(-42, -19, 1000);
-    // pros::delay(20000);
-    chassis.moveToPoint(-42, -19, 2000,{}, false);//high is curvier
-    openClaw(100);
+    chassis.turnToPoint(-42, -23, 1000);
+    chassis.moveToPoint(-42, -23, 2000, {}, false);//high is curvier
+    openClaw(200);
     moveCascadeTo(0);
-    // pros::delay(5000);
     // Getting second pin/cup stack & scoring
     chassis.arcade(-127,0);
-    pros::delay(200);
-
-    chassis.turnToPoint(-44, -39, 500);
-    chassis.moveToPoint(-44, -39, 1000 , {.earlyExitRange=2}, {false});
+    pros::delay(300);
+    
+    chassis.turnToPoint(-40, -39, 500);
+    chassis.moveToPoint(-40, -39, 1000 , {.earlyExitRange=1}, false);
     closeClawSearching(stack2Alliance);
-    // moveCascadeTo(justPinAlliance+8, 500);
-    // pros::delay(5000);
     chassis.turnToPoint(-46, -28, 500);
     chassis.moveToPoint(-46, -28, 1000);
     pros::delay(500);
-    openClaw();
-    // pros::delay(5000);
+    openClaw(200);
 }
 
 void resettingForSkillsFirstGoal(int height){
@@ -221,7 +219,7 @@ void skillsFirstGoal(){
     // Scoring
     chassis.turnToPoint(-47, -30, 500);
     chassis.moveToPoint(-47, -30, 500, {}, false);
-    openClaw();
+    openClaw(200);
 }
 
 void spinMoveToGoal(){
@@ -278,9 +276,9 @@ void NearSideAutonOneStack() {
     
 
     chassis.turnToPoint(-47, -38, 500, {.forwards = false});
-    chassis.moveToPoint(-47, -38, 1000, {.forwards = false});
-    moveCascadeTo(stack3Alliance, 1000);
-    chassis.turnToPoint(-46, -27, 500);
+    chassis.moveToPoint(-47, -38, 500, {.forwards = false});
+    moveCascadeTo(stack4Alliance, 1000);
+    // chassis.turnToPoint(-46, -27, 500);
     chassis.moveToPoint(-46, -27, 1000, {}, false);
     openClaw(250);
 }
