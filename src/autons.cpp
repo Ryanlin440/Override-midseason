@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 // Tune from 2in -4in
-double heightClearance = 4;
+double heightClearance = 5;
 int waitTimeClearingMatchloader = 200;
 
 // Stack Heights
@@ -241,30 +241,30 @@ void movementNearSide(){
     chassis.turnToPoint(-59, 0, 500);
     chassis.moveToPoint(-59, 0, 500, {.minSpeed = 127});
     chassis.moveToPoint(-50, -16, 1000, {}, false);//y is really off
-    openClaw(200);
+    openClaw(400);
     // Getting out of way
     chassis.arcade(-127,0);
     pros::delay(100);
     // Getting first pin/cup stack
-    chassis.turnToPoint(-29, -17, 1000);
-    chassis.moveToPoint(-29, -17, 1500, {.earlyExitRange=7}, false);
+    chassis.turnToPoint(-28, -21, 1000);
+    chassis.moveToPoint(-28, -21, 1000);
     closeClawSearching(stack1Alliance);
     chassis.turnToPoint(-42, -20, 1000);
     chassis.moveToPoint(-42, -20, 1000, {});//high is curvier
     pros::delay(400);
-    openClaw(200);
+    openClaw(400);
     moveCascadeTo(0);
     // Getting second pin/cup stack & scoring
     chassis.arcade(-127,0);
     pros::delay(400);
     
     chassis.turnToPoint(-42, -40, 500);
-    chassis.moveToPoint(-42, -40, 1000 , {.earlyExitRange=1}, false);
+    chassis.moveToPoint(-42, -40, 1000);
     closeClawSearching(stack3Alliance);
     chassis.turnToPoint(-45, -24, 500);
-    pros::delay(1000);
+    pros::delay(500);
     chassis.moveToPoint(-45, -24, 1000);
-    openClaw(200);
+    openClaw(400);
 }
 
 void resettingForSkillsFirstGoal(int height){
@@ -298,28 +298,29 @@ void spinMoveToGoal(){
     // Spin moveeeee
     // chassis.turnToPoint(-38, -47, 500, {.forwards = false, .minSpeed = 127});
     chassis.arcade(-127, 0);
+    pros::delay(200);
     // Spin moveeeee part 2
-    chassis.turnToPoint(-30, -49, 800, {.minSpeed=70, .earlyExitRange=5});
+    chassis.turnToPoint(-30, -49, 800, {.minSpeed=127, .earlyExitRange=5});
     chassis.moveToPoint(-30, -49, 500, {}, false);
     openClaw();
 }
 
 void spinMoveReverse(){
     // Get into position
-    chassis.moveToPoint(-38, -47, 500, {.forwards = false});
+    chassis.arcade(-127, 0);
+    pros::delay(100);
 
     // Move to Matchloader
-    chassis.turnToPoint(-65, -59, 500);
-    chassis.moveToPoint(-65, -59, 500, {}, false);
+    chassis.turnToPoint(-65, -59, 1000);
+    chassis.moveToPoint(-65, -59, 1000, {}, false);
     closeClawReg();
 
 }
 
 void scoreMiddle(){
-    chassis.turnToPoint(0, 0, 500);
-    chassis.moveToPoint(0, 0, 500, {}, false);
+    chassis.turnToPoint(0, 0, 1000);
+    chassis.moveToPoint(0, 0, 1000, {}, false);
     openClaw();
-    pros::delay(100);
     chassis.arcade(-127, 0);
     pros::delay(500);
 }
@@ -519,21 +520,24 @@ void SkillsAuton() {
     toggleAuto();
 
     // Go middle
-    chassis.turnToPoint(10, -10, 500);
-    chassis.moveToPoint(10, -10, 1000, {.minSpeed = 127});
+    chassis.turnToPoint(13, -10, 500);
+    chassis.moveToPoint(13, -10, 1000, {.minSpeed = 127});
+
+    chassis.turnToPoint(3, 3, 500, {.minSpeed = 127});
+    chassis.moveToPoint(3, 3, 500, {.minSpeed = 127});
 
     scoreMiddle();
 
     // Grab first stack
-    chassis.turnToPoint(22, 22, 500);
-    chassis.moveToPoint(22, 22, 500, {}, false);
+    chassis.turnToPoint(20, 20, 1000);
+    chassis.moveToPoint(20, 20, 1000, {}, false);
     closeClawSearching(stack1Middle);
 
     scoreMiddle();
 
     // Grab second stack
-    chassis.turnToPoint(46, 46, 500);
-    chassis.moveToPoint(46, 46, 500, {}, false);
+    chassis.turnToPoint(43, 43, 500);
+    chassis.moveToPoint(43, 43, 500, {}, false);
     closeClawSearching(stack2Middle);
 
     scoreMiddle();
