@@ -50,7 +50,68 @@ double stack4Middle = 30.453 + heightClearance;
 // lift (closeClawSearching) never fights the next openClaw()/moveCascadeTo() - newest one wins.
 static std::atomic<uint32_t> cascadeOwner{0};
 
+// ---- Homing: the rubber bands make the power-on height different every time, so drive down
+// until the cascade stalls on the hard stop and zero the sensor there.
+bool cascadeHomed = false;
+static std::atomic<bool> cascadeHoming{false};
+
+static void waitForCascadeHome() {
+    while (cascadeHoming) pros::delay(10);
+}
+
+static void homeCascadeNow(int timeoutMs) {
+    constexpr int   HOME_POWER = 127;    // down power while homing - raise if the bands stop it before the hard stop
+    constexpr int   GRACE_MS = 300;     // ignore the stall check while it starts moving
+    constexpr int   STALL_MS = 150;     // moved less than STALL_IN in this long = on the hard stop
+    constexpr float STALL_IN = 0.05f;
+
+    ++cascadeOwner; // stop any cascade move still running
+    cascade.set_brake_mode(pros::MotorBrake::hold);
+    uint32_t start = pros::millis();
+    float startPos = getCascadeInches();
+    float windowPos = startPos;       // position at the start of the current stall window
+    uint32_t windowStart = start;
+    bool stalled = false;
+    while (pros::millis() - start < (uint32_t)timeoutMs) {
+        cascade.move(-HOME_POWER);
+        uint32_t now = pros::millis();
+        float pos = getCascadeInches();
+        if (now - start < (uint32_t)GRACE_MS || std::abs(pos - windowPos) > STALL_IN) {
+            windowPos = pos; // still moving: start a new window
+            windowStart = now;
+        } else if (now - windowStart >= (uint32_t)STALL_MS) {
+            stalled = true; // on the hard stop
+            break;
+        }
+        pros::delay(10);
+    }
+    float travel = startPos - getCascadeInches();
+    uint32_t took = pros::millis() - start;
+    // zero here either way: on a timeout it's still the best guess at the bottom
+    cascade_sensor.reset_position();
+    cascade.move(-CASCADE_HOLD_DOWN_POWER); // keep it down against the bands
+    cascadeHomed = true;
+    cascadeHoming = false;
+    // what happened, on the brain: "stall" = found the hard stop. travel ~0 = it never moved.
+    screenPrint(SCREEN_TOOL, "Home: %s %lums down %.2fin", stalled ? "stall" : "TIMEOUT",
+                (unsigned long)took, (double)travel);
+}
+
+void homeCascade(int timeoutMs) {
+    waitForCascadeHome(); // one at a time
+    if (cascadeHomed) return; // already zeroed this power cycle
+    cascadeHoming = true;
+    homeCascadeNow(timeoutMs);
+}
+
+void homeCascadeAsync(int timeoutMs) {
+    if (cascadeHomed || cascadeHoming) return; // already zeroed, or homing right now
+    cascadeHoming = true; // set before the task starts so a moveCascadeTo() right after waits
+    pros::Task homeTask([timeoutMs]() { homeCascadeNow(timeoutMs); });
+}
+
 void moveCascadeTo(double targetInches, int timeoutMs) {
+    waitForCascadeHome(); // don't move until the sensor is zeroed
     uint32_t me = ++cascadeOwner;
     cascade_pid.reset();
     uint32_t start = pros::millis();
@@ -73,18 +134,26 @@ void moveCascadeTo(double targetInches, int timeoutMs) {
         bool atTarget = std::abs(error) < .3 && current_pos_inches >= 0;
         if (atTarget || pros::millis() - start > (uint32_t)timeoutMs) {
             cascade.set_brake_mode(pros::MotorBrake::hold);
-            cascade.move_velocity(0);
+            // aimed at the bottom (or ended up there): keep pushing down so the bands can't lift it,
+            // even if it timed out a bit above the zone
+            if (targetInches <= CASCADE_HOLD_DOWN_ZONE_IN || getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN)
+                cascade.move(-CASCADE_HOLD_DOWN_POWER);
+            else cascade.move_velocity(0);
             break;
         }
         pros::delay(10);
     }
 }
 
+void stopCascadeMove() { ++cascadeOwner; }
+
 void openClaw(int lowerMs = 450) {
+    waitForCascadeHome();
     ++cascadeOwner; // stop a background lift that's still running
     uint32_t start = pros::millis();
     while (pros::millis() - start < (uint32_t)lowerMs) {
-        cascade.move(getCascadeInches() > 0.011 ? cascadeDownSpeed() : 0); // go down, stop at the bottom
+        if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed()); // go down
+        else cascadeIdle(); // at the bottom: push down gently
         pros::delay(10);
     }
     clawBool = false;

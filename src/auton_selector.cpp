@@ -110,6 +110,7 @@ void autonSelector() {
     }
 
     autonLocked = true;
+    homeCascadeAsync(); // zero the cascade on the hard stop now, while waiting for the 2nd X
     AutonRoute& route = autons[selectedAuton];
     screenPrint(SCREEN_AUTON, "Auton: %s [%s] (locked)", route.name, allianceName());
 
@@ -146,6 +147,10 @@ bool autonRunning = false;
 
 void runAuton() {
     autonRunning = true; // keeps the driver button task off the arm/claw
+    // On a switch/field the motors can't move while disabled, so the cascade couldn't be homed at
+    // the X press: do it now, in the background while the route starts driving. Without a switch
+    // it was already homed at the first X, so this does nothing.
+    homeCascadeAsync();
     if (autons[selectedAuton].run) autons[selectedAuton].run();
     autonRunning = false;
 }

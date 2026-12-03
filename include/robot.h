@@ -106,12 +106,33 @@ extern pros::Rotation cascade_sensor;
 extern lemlib::PID cascade_pid;
 //void moveCascadeTo(double target);
 void moveCascadeTo(double target, int timeoutMs = 2000);
+/// Stops any moveCascadeTo() still running (like a background lift). Call before driving the cascade by hand.
+void stopCascadeMove();
+/// Keeping the cascade down against the rubber bands: below this height the cascade is pushed down
+/// gently instead of held, so the bands can't pop it up. Above it, it holds as before.
+constexpr float CASCADE_HOLD_DOWN_ZONE_IN = 1.f;
+/// Power (out of 127) for that push. Raise it if the bands still lift it, lower it if the motors get hot.
+constexpr int CASCADE_HOLD_DOWN_POWER = 10;
+/// Stops the cascade: pushes it down at the bottom (see above), holds it anywhere else.
+void cascadeIdle();
 /// How far (inches) the cascade lifts after grabbing. Used by L1Button() and closeClaw().
 constexpr double GRAB_LIFT_IN = 3;
 
 constexpr float HS_AXLE_DIAMETER = 0.8f; 
 constexpr float CASCADE_TRAVEL_SCALE = 2.906f; // was 2.355; x1.234 from measured heights (7.8->9, 15.13->19.5, 18.57->22.5)
 constexpr float INCHES_PER_DEGREE = (HS_AXLE_DIAMETER * 3.14159f) / 360.0f * CASCADE_TRAVEL_SCALE;
+/// Height (inches) getCascadeInches() reads at the hard stop after homeCascade(). 0 = the hard stop
+/// is the bottom, like the old zero was. Change it only if 0 should be somewhere else.
+constexpr float CASCADE_HARDSTOP_IN = 0.0f;
+/// Drives the cascade down until it stalls on the hard stop, then zeroes the sensor there, because
+/// the rubber bands make the power-on position different every time. Blocks until done.
+/// Does nothing if it's already been homed this power cycle.
+void homeCascade(int timeoutMs = 1500);
+/// Same, but in the background so the drive can start right away. moveCascadeTo() and openClaw()
+/// wait for it to finish before they move the cascade. Does nothing if already homed or homing.
+void homeCascadeAsync(int timeoutMs = 1500);
+/// True once homeCascade() has zeroed the sensor this power cycle.
+extern bool cascadeHomed;
 
 float getCascadeInches();
 /// Power for driving the cascade down (main.cpp). Used by L1Button() and openClaw().

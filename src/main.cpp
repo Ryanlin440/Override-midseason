@@ -13,6 +13,7 @@
 #include "pros/optical.h"
 #include "robot.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -58,7 +59,8 @@ pros::MotorGroup cascade ({-16, 15}, pros::v5::MotorGears::blue);//2 11w
 pros::Rotation cascade_sensor(-3);
 lemlib::PID cascade_pid(48.7,4,300,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
 float getCascadeInches() {
-    return (cascade_sensor.get_position() / 100.0f) * INCHES_PER_DEGREE;
+    // sensor is zeroed at the hard stop by homeCascade()
+    return (cascade_sensor.get_position() / 100.0f) * INCHES_PER_DEGREE + CASCADE_HARDSTOP_IN;
 }
 // moveCascadeTo() is in autons.cpp, under "Helper functions for robot mechanics"
 pros::Motor toggleMotor(-8,pros::v5::MotorGears::green);
@@ -394,7 +396,12 @@ float cascadeDownSpeed(){
     // float a = fmax(0, getCascadeInches());
     // return -120*pow(a,.3);
     if(getCascadeInches() < 0)return 0;
-    return -100;
+    if(clawBool) return -100;
+    return -127;
+}
+void cascadeIdle() {
+    if (getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN) cascade.move(-CASCADE_HOLD_DOWN_POWER); // keep the bands from popping it up
+    else cascade.move(0); // hold brake keeps it where it is
 }
 void opcontrol() {
     // the field kills autonomous() at 15 s, so it never gets to clear this itself
@@ -431,6 +438,7 @@ void opcontrol() {
     // pros::delay(1000000);
     
     // autonomous();
+    if (!cascadeHomed) homeCascade(); // auton already homed it on a field; driver skills / no auton didn't
     L1Button();
     while (true) {
 
@@ -466,19 +474,21 @@ void opcontrol() {
         double cascadePos = getCascadeInches();
         
         if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B)){
+            stopCascadeMove(); // don't fight an L1 lift still running
             cascade.move(127); // Move Up
         }
         else if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)){
+            stopCascadeMove();
             // Only allow reverse if it is above 0
             if (cascadePos > 0.011) {
                 cascade.move(cascadeDownSpeed());
             } else {
-                cascade.move(0); 
+                cascadeIdle(); // at the bottom: push down gently so it stays there
             }
         }
         else{
             if(!L1Bool)
-                cascade.move(0); 
+                cascadeIdle();
         }
         
         
@@ -511,14 +521,33 @@ void L1Button(){
             return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS; // ms until it reaches grab point
         };
 
+        // The lifts run in their own task so this loop never blocks: L1 presses during a lift
+        // still count. l1Job tells an old lift task it's been replaced (don't clear L1Bool).
+        static std::atomic<uint32_t> l1Job{0};
+
+        // close the claw, then lift GRAB_LIFT_IN in the background
         auto grab = []() {
-            L1Bool = true; // keeps opcontrol's cascade.move(0) off the lift
             clawBool = true; // true = closed
             claw.set_value(clawBool);
-            pros::delay(CLAW_CLOSE_MS);
-            moveCascadeTo(GRAB_LIFT_IN);
-            // pros::delay(1000);
-            L1Bool = false;
+            uint32_t job = ++l1Job;
+            L1Bool = true; // keeps opcontrol's cascadeIdle() off the lift
+            pros::Task liftTask([job]() {
+                pros::delay((uint32_t)CLAW_CLOSE_MS); // let the claw close first
+                if (l1Job == job) moveCascadeTo(GRAB_LIFT_IN);
+                if (l1Job == job) L1Bool = false;
+            });
+        };
+
+        // open the claw, then go to the bottom in the background
+        auto release = []() {
+            clawBool = false; // false = open
+            claw.set_value(clawBool);
+            uint32_t job = ++l1Job;
+            L1Bool = true;
+            pros::Task dropTask([job]() {
+                moveCascadeTo(0);
+                if (l1Job == job) L1Bool = false;
+            });
         };
 
         bool wasPressed = false;
@@ -534,18 +563,20 @@ void L1Button(){
             if (justPressed) {
                 grabbedThisPress = false;
                 lowering = clawBool; // claw closed (holding something) at press time -> lower and release
+                if (lowering) {
+                    ++l1Job;           // an old lift task must not clear L1Bool
+                    stopCascadeMove(); // stop a grab lift that's still going up
+                }
             }
 
             if (lowering) { // claw is closed: hold = lower, release = open and go to the bottom
-                if (pressed) {//go down
-                    L1Bool = true;//block the move(0)
-                    cascade.move(getCascadeInches() > 0.011 ? cascadeDownSpeed() : 0);
+                if (pressed) { // go down
+                    L1Bool = true; // block opcontrol's cascadeIdle()
+                    if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed()); // -100 with the claw closed
+                    else cascadeIdle();
                 } else if (justReleased) {
-                    clawBool = false; // false = open
-                    claw.set_value(clawBool);
-                    moveCascadeTo(0);
-                    L1Bool = false;
-                    lowering = false;//finished lowering cascade
+                    release();
+                    lowering = false; // finished lowering cascade
                 }
             } else if (!clawBool) { // claw is open: grab when the sensor sees it, or on release
                 if (pressed && !grabbedThisPress && shouldClose()) {
