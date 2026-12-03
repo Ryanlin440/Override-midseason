@@ -1,5 +1,6 @@
 #include "lemlib/chassis/chassis.hpp"
 #include "main.h"
+#include "pros/device.hpp"
 #include "pros/rtos.hpp"
 #include "robot.h"
 #include "pros/llemu.hpp"
@@ -180,15 +181,16 @@ void movementNearSide(){
     chassis.moveToPoint(-29, -17, 1500, {.earlyExitRange=7}, false);
     closeClawSearching(stack1Alliance);
     chassis.turnToPoint(-42, -20, 1000);
-    chassis.moveToPoint(-42, -20, 2000, {}, false);//high is curvier
+    chassis.moveToPoint(-42, -20, 1000, {});//high is curvier
+    pros::delay(400);
     openClaw(200);
     moveCascadeTo(0);
     // Getting second pin/cup stack & scoring
     chassis.arcade(-127,0);
-    pros::delay(300);
+    pros::delay(400);
     
-    chassis.turnToPoint(-42, -39, 500);
-    chassis.moveToPoint(-42, -39, 1000 , {.earlyExitRange=1}, false);
+    chassis.turnToPoint(-42, -40, 500);
+    chassis.moveToPoint(-42, -40, 1000 , {.earlyExitRange=1}, false);
     closeClawSearching(stack3Alliance);
     chassis.turnToPoint(-45, -24, 500);
     pros::delay(1000);
@@ -198,7 +200,8 @@ void movementNearSide(){
 
 void resettingForSkillsFirstGoal(int height){
     // Resetting
-    chassis.moveToPoint(-47, -59, 1000, {.forwards = false});
+    chassis.arcade(-127, 0);
+    pros::delay(200);
     chassis.turnToPoint(-65, -59, 500);
     chassis.moveToPoint(-65, -59, 500);
 
@@ -224,25 +227,17 @@ void skillsFirstGoal(){
 
 void spinMoveToGoal(){
     // Spin moveeeee
-    chassis.turnToPoint(-38, -47, 500, {.forwards = false, .minSpeed = 127});
-    chassis.moveToPoint(-38, -47, 500, {.forwards = false});
-
+    // chassis.turnToPoint(-38, -47, 500, {.forwards = false, .minSpeed = 127});
+    chassis.arcade(-127, 0);
     // Spin moveeeee part 2
-    chassis.turnToPoint(-30, -47, 500);
-    chassis.moveToPoint(-30, -47, 500, {}, false);
+    chassis.turnToPoint(-30, -49, 800, {.minSpeed=70, .earlyExitRange=5});
+    chassis.moveToPoint(-30, -49, 500, {}, false);
     openClaw();
 }
 
 void spinMoveReverse(){
     // Get into position
     chassis.moveToPoint(-38, -47, 500, {.forwards = false});
-
-    // Spin moveeeee
-    chassis.turnToPoint(-47, -59, 500, {.forwards = false, .minSpeed = 127});
-    chassis.moveToPoint(-47, -59, 500, {.forwards = false});
-    // Spin moveeeee part 2
-    chassis.turnToPoint(-38, -47, 500);
-    chassis.moveToPoint(-38, -47, 500);
 
     // Move to Matchloader
     chassis.turnToPoint(-65, -59, 500);
@@ -255,6 +250,9 @@ void scoreMiddle(){
     chassis.turnToPoint(0, 0, 500);
     chassis.moveToPoint(0, 0, 500, {}, false);
     openClaw();
+    pros::delay(100);
+    chassis.arcade(-127, 0);
+    pros::delay(500);
 }
 
 // ---------------------------------------------------------------------------
@@ -285,9 +283,10 @@ void NearSideAutonOneStack() {
 
 void FarSideAutonAWP() {
     //Setting up inital Pos
+    clawBool=true;
+    claw.set_value(clawBool);
     chassis.setPose(0, -63, 0);
     // distanceReset(0, true, false);
-
     //Toggling
     toggleAuto();
     moveCascadeTo(justPinAlliance, 500);
@@ -295,22 +294,25 @@ void FarSideAutonAWP() {
     // Scoring first pin
     chassis.turnToPoint(0, -59, 500);
     chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
-    chassis.moveToPoint(-16, -50, 1000, {}, false);//y is really off
+    chassis.moveToPoint(-18, -52, 1000, {}, false);//y is really off
     openClaw(200);
 
     // Getting out of way
     chassis.arcade(-127,0);
-    pros::delay(100);
+    pros::delay(200);
 
     // Getting in position for wall stack
-    chassis.turnToPoint(-23, -60, 500);
-    chassis.moveToPoint(-23, -60, 500);
+    chassis.turnToPoint(-20, -63, 500);
+    chassis.moveToPoint(-20, -63, 2000, {.earlyExitRange=2});
 
     // Getting wall stack
-    chassis.turnToPoint(-24, -65, 500);
-    chassis.moveToPoint(-24, -65, 500, {}, false);
-    chassis.swingToHeading(190, DriveSide::LEFT, 1000, {}, false);
+    // chassis.turnToPoint(-24, -65, 500);
+    // chassis.moveToPoint(-24, -65, 500, {}, false);
+    chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
+    // chassis.arcade(80,0);
+    // pros::delay(400);
     closeClawReg();
+    
 
     // Clearing
     chassis.turnToPoint(0, -51, 500, {.forwards = false});
@@ -318,23 +320,22 @@ void FarSideAutonAWP() {
     moveCascadeTo(stack1Neutral, 500);
 
     // Going to goal & scoring
-    chassis.turnToPoint(18, -47, 500);
-    chassis.moveToPoint(18, -47, 500, {}, false);
+    chassis.turnToPoint(20, -47, 500);
+    chassis.moveToPoint(20, -47, 800, {}, false);
+    chassis.arcade(60,0);
     openClaw(250);
+    
 
     // ---------- The reverse-----------
 
-    // Getting out of way
-    chassis.moveToPoint(8, -47, 500, {.forwards = false, .minSpeed = 127});
+    chassis.arcade(-127,0);
+    pros::delay(100);
 
-    // Getting in position for wall stack
-    chassis.turnToPoint(23, -60, 500);
-    chassis.moveToPoint(23, -60, 500);
 
     // Getting wall stack
-    chassis.turnToPoint(24, -65, 500);
-    chassis.moveToPoint(24, -65, 500, {}, false);
-    chassis.swingToHeading(170, DriveSide::RIGHT, 1000, {}, false);
+    chassis.turnToPoint(23, -65, 500);
+    chassis.moveToPoint(23, -65, 1000, {}, false);
+    // chassis.swingToHeading(170, DriveSide::RIGHT, 1000, {}, false);
 
     closeClawReg();
 
@@ -357,20 +358,20 @@ void FarSideAutonAWP() {
     closeClawSearching(stack1Neutral);
 
     // Going to last goal
-    chassis.turnToPoint(-47, 16, 500);
-    chassis.moveToPoint(-47, 16, 5000, {}, false);
+    chassis.turnToPoint(-43, 16, 500);
+    chassis.moveToPoint(-43, 16, 5000, {}, false);
     openClaw(250);
 
     // Toggling
-    chassis.turnToPoint(-56, 8, 500, {.forwards = false});
+    // chassis.turnToPoint(-56, 8, 500, {.forwards = false});
     chassis.moveToPoint(-56, 8, 500, {.forwards = false, .minSpeed = 127});
-
-    chassis.moveToPoint(-63, 0, 500, {.forwards = false, .minSpeed = 127});
+    chassis.swingToHeading(70, DriveSide::LEFT, 300, {.maxSpeed=127});
+    chassis.moveToPoint(-65, 0, 500, {.forwards = false, .minSpeed = 127});
     toggleAuto(1000);
-
+    // pros::delay(450);
     // Moving away from toggle
-    chassis.moveToPoint(-60, 0, 500, {.minSpeed = 127});
-    pros::delay(10);
+    chassis.arcade(127,0);
+    pros::delay(50);
 }
 
 void SkillsAuton() {
@@ -378,17 +379,20 @@ void SkillsAuton() {
     // Loop #1 on near side Alliance goal, stack #1
     skillsFirstGoal();
 
-    // This grabs from matchloader only the pin, ends at the middle point, stack #2
+    // Loop #2 on near side Alliance goal, stack #2
+    skillsFirstGoal();
+
+    // This grabs from matchloader only the pin, ends at the middle point, stack #3
     resettingForSkillsFirstGoal(justPinAlliance);
 
-    // Loop #1 on far side Alliance goal, stack #3
+    // Loop #1 on far side Alliance goal
         //Spin move, ends at the goal
         spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
         spinMoveReverse();
         pros::delay(waitTimeClearingMatchloader);
-        moveCascadeTo(stack1Alliance, 500);
+        moveCascadeTo(justPinAlliance, 500);
 
         // Goes to reset point.
         chassis.moveToPoint(-47, -59, 500, {.forwards = false});
@@ -446,8 +450,8 @@ void SkillsAuton() {
     chassis.moveToPoint(-10, -59, 1000, {.forwards = false});
 
     // Touch the wall
-    chassis.turnToPoint(0, -65, 500, {.forwards = false});
-    chassis.moveToPoint(0, -65, 500, {.forwards = false}, false);
+    chassis.turnToPoint(0, -70, 500, {.forwards = false});
+    chassis.moveToPoint(0, -70, 500, {.forwards = false}, false);
     toggleAuto();
 
     // Go middle
@@ -458,18 +462,19 @@ void SkillsAuton() {
 
     // Grab first stack
     chassis.turnToPoint(22, 22, 500);
-    chassis.moveToPoint(22, 22, 500);
+    chassis.moveToPoint(22, 22, 500, {}, false);
     closeClawSearching(stack1Middle);
 
     scoreMiddle();
 
     // Grab second stack
     chassis.turnToPoint(46, 46, 500);
-    chassis.moveToPoint(46, 46, 500);
+    chassis.moveToPoint(46, 46, 500, {}, false);
     closeClawSearching(stack2Middle);
 
     scoreMiddle();
 
+    chassis.arcade(0, 0);
 }
 
 // ---------------------------------------------------------------------------
