@@ -295,22 +295,18 @@ void FarSideAutonAWP() {
     chassis.turnToPoint(0, -59, 500);
     chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
     chassis.moveToPoint(-18, -52, 1000, {}, false);//y is really off
-    openClaw(200);
+    openClaw(400);
 
     // Getting out of way
     chassis.arcade(-127,0);
     pros::delay(200);
 
     // Getting in position for wall stack
-    chassis.turnToPoint(-20, -63, 500);
-    chassis.moveToPoint(-20, -63, 2000, {.earlyExitRange=2});
+    chassis.turnToPoint(-19, -58, 500);
+    chassis.moveToPoint(-19, -58, 2000, {.earlyExitRange=6});
 
     // Getting wall stack
-    // chassis.turnToPoint(-24, -65, 500);
-    // chassis.moveToPoint(-24, -65, 500, {}, false);
     chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
-    // chassis.arcade(80,0);
-    // pros::delay(400);
     closeClawReg();
     
 
@@ -320,23 +316,23 @@ void FarSideAutonAWP() {
     moveCascadeTo(stack1Neutral, 500);
 
     // Going to goal & scoring
-    chassis.turnToPoint(20, -47, 500);
-    chassis.moveToPoint(20, -47, 800, {}, false);
-    chassis.arcade(60,0);
+    chassis.turnToPoint(20, -53, 500);
+    chassis.moveToPoint(20, -48, 800, {}, false);
     openClaw(250);
     
 
     // ---------- The reverse-----------
 
     chassis.arcade(-127,0);
-    pros::delay(100);
+    pros::delay(120);
 
+
+    // Getting in position for wall stack
+    chassis.turnToPoint(20, -58, 500);
+    chassis.moveToPoint(20, -58, 2000, {.earlyExitRange = 6});
 
     // Getting wall stack
-    chassis.turnToPoint(23, -65, 500);
-    chassis.moveToPoint(23, -65, 1000, {}, false);
-    // chassis.swingToHeading(170, DriveSide::RIGHT, 1000, {}, false);
-
+    chassis.swingToHeading(170, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
     closeClawReg();
 
     // Clearing
@@ -345,33 +341,32 @@ void FarSideAutonAWP() {
     moveCascadeTo(stack1Alliance, 500);
 
     // Going to goal & scoring
-    chassis.turnToPoint(-18, -47, 500);
-    chassis.moveToPoint(-18, -47, 500, {}, false);
-    openClaw(250);
+    chassis.turnToPoint(-18, -49, 500);
+    chassis.moveToPoint(-18, -49, 500, {}, false);
+    openClaw(400);
 
     // Clearing for middle stack
     chassis.moveToPoint(-9, -47, 500, {.forwards = false});
 
     // Grabbing middle stack
-    chassis.turnToPoint(-21, -27, 500);
-    chassis.moveToPoint(-21, -27, 500);
+    chassis.turnToPoint(-20, -27, 500);
+    chassis.moveToPoint(-20, -27, 500);
     closeClawSearching(stack1Neutral);
 
     // Going to last goal
-    chassis.turnToPoint(-43, 16, 500);
-    chassis.moveToPoint(-43, 16, 5000, {}, false);
-    openClaw(250);
+    chassis.turnToPoint(-45, 18, 500);
+    chassis.moveToPoint(-45, 18, 2000, {}, false);
+    openClaw(400);
 
     // Toggling
-    // chassis.turnToPoint(-56, 8, 500, {.forwards = false});
-    chassis.moveToPoint(-56, 8, 500, {.forwards = false, .minSpeed = 127});
-    chassis.swingToHeading(70, DriveSide::LEFT, 300, {.maxSpeed=127});
-    chassis.moveToPoint(-65, 0, 500, {.forwards = false, .minSpeed = 127});
+    chassis.swingToHeading(90, DriveSide::LEFT, 300, {.maxSpeed=127});
+    chassis.moveToPoint(-70, 0, 1000, {.forwards = false, .minSpeed = 127});
     toggleAuto(1000);
     // pros::delay(450);
     // Moving away from toggle
     chassis.arcade(127,0);
-    pros::delay(50);
+    pros::delay(100);
+    chassis.arcade(0,0);
 }
 
 void SkillsAuton() {
