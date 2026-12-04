@@ -285,4 +285,5 @@ void openClaw(int lowerMs);
 void NearSideAutonOneStack();
 void SkillsAuton();
 void FarSideAutonAWP();
+void FarSideAutonNoDiagonal();
 

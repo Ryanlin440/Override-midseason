@@ -377,7 +377,7 @@ void NearSideAutonOneStack() {
     openClaw(250);
 }
 
-void FarSideAutonAWP() {
+void movementFarSide (){
     //Setting up inital Pos
     clawBool=true;
     claw.set_value(clawBool);
@@ -444,11 +444,46 @@ void FarSideAutonAWP() {
 
     // Clearing for middle stack
     chassis.moveToPoint(-9, -47, 500, {.forwards = false});
+}
+void FarSideAutonAWP() {
+    movementFarSide();
 
     // Grabbing middle stack
     chassis.turnToPoint(-20, -27, 500);
     chassis.moveToPoint(-20, -27, 500);
     closeClawSearching(stack1Neutral);
+
+    chassis.turnToPoint(-23, -40, 500);
+    chassis.moveToPoint(-23, -40, 500);
+    
+
+    chassis.arcade(-127,0);
+    pros::delay(300);
+    
+    chassis.turnToPoint(-38, -39, 500);
+    chassis.moveToPoint(-38, -39, 1000);
+    closeClawSearching(stack2Alliance);
+    chassis.turnToPoint(-30, -47, 500);
+    pros::delay(500);
+    chassis.moveToPoint(-30, -47, 1000);
+    pros::delay(200);
+    openClaw(400);
+
+}
+void FarSideAutonNoDiagonal(){//go for far wall
+    movementFarSide();
+
+    // going to far wall stack
+    chassis.turnToPoint(-57, 17, 500);
+    chassis.moveToPoint(-57, 17, 2500);
+
+    // Getting wall stack
+    chassis.swingToHeading(300, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
+    closeClawReg();
+
+    chassis.turnToPoint(-50, 9, 500);
+    moveCascadeTo(stack1Neutral);
+    chassis.moveToPoint(-50, 9, 500);
 
     // Going to last goal
     chassis.turnToPoint(-45, 18, 500);
@@ -466,6 +501,7 @@ void FarSideAutonAWP() {
     chassis.arcade(127,0);
     pros::delay(100);
     chassis.arcade(0,0);
+
 }
 
 void SkillsAuton() {

@@ -27,7 +27,8 @@ struct AutonRoute {
 AutonRoute autons[] = {
     {"Driver", nullptr},
     {"NearSide Auton", NearSideAutonOneStack},
-    {"FarSide Auton", FarSideAutonAWP},
+    {"FarSide AWP", FarSideAutonAWP},
+    {"FarSide NoDiag", FarSideAutonNoDiagonal},
     {"Skills Auton", SkillsAuton},
     {"Testing", testing},
 };
