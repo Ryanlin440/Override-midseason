@@ -184,7 +184,8 @@ void openClaw(int lowerMs = 450) {
     clawBool = false;
     claw.set_value(clawBool); // open
     
-    moveCascadeTo(0, 2000, false); // keep going down to 0 (blocking, like before)
+    moveCascadeTo(0, 2000, true); // keep going down to 0 (blocking, like before)
+    pros::delay(50);
 };
 
 // Creeps forward until the claw sensor sees something (or timeoutMs runs out), then closes the
@@ -261,7 +262,7 @@ void movementNearSide(){
     // distanceReset(90, false, true);
     //Toggling
     // toggleAuto(2000);
-    moveCascadeTo(justPinAlliance, 500);
+    moveCascadeTo(justPinAlliance, 500, true);
     // Scoring first pin
     chassis.turnToPoint(-59, 0, 500);
     chassis.moveToPoint(-59, 0, 500, {.minSpeed = 127});
@@ -384,12 +385,13 @@ void FarSideAutonAWP() {
     // distanceReset(0, true, false);
     //Toggling
     toggleAuto();
-    moveCascadeTo(justPinAlliance, 500);
-
-    // Scoring first pin
     chassis.turnToPoint(0, -59, 500);
     chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
-    chassis.moveToPoint(-18, -52, 1000, {}, false);//y is really off
+    moveCascadeTo(justPinAlliance, 500, true);
+
+    // Scoring first pin
+    
+    chassis.moveToPoint(-18, -52, 1000, {.earlyExitRange=1}, false);//y is really off
     openClaw(400);
 
     // Getting out of way
@@ -411,8 +413,8 @@ void FarSideAutonAWP() {
     moveCascadeTo(stack1Neutral, 500);
 
     // Going to goal & scoring
-    chassis.turnToPoint(20, -53, 500);
-    chassis.moveToPoint(20, -48, 800, {}, false);
+    chassis.turnToPoint(20, -53, 500, {.minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(20, -48, 800, {.earlyExitRange=2}, false);
     openClaw(250);
     
 
@@ -450,11 +452,13 @@ void FarSideAutonAWP() {
 
     // Going to last goal
     chassis.turnToPoint(-45, 18, 500);
-    chassis.moveToPoint(-45, 18, 2000, {}, false);
+    chassis.moveToPoint(-45, 18, 2000, {.earlyExitRange=2}, false);
     openClaw(400);
 
     // Toggling
-    chassis.swingToHeading(90, DriveSide::LEFT, 300, {.maxSpeed=127});
+    // chassis.swingToHeading(90, DriveSide::LEFT, 300, {.maxSpeed=127});
+    chassis.arcade(-127,0);
+    pros::delay(120);
     chassis.moveToPoint(-70, 0, 1000, {.forwards = false, .minSpeed = 127});
     toggleAuto(1000);
     // pros::delay(450);
