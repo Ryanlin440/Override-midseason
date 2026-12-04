@@ -105,7 +105,12 @@ extern pros::MotorGroup cascade;
 extern pros::Rotation cascade_sensor;
 extern lemlib::PID cascade_pid;
 //void moveCascadeTo(double target);
-void moveCascadeTo(double target, int timeoutMs = 2000);
+/// Moves the cascade to `target` inches. By default it runs in its own task and returns right away,
+/// so drive motions can run at the same time. Pass async = false to block until it's done.
+/// A newer cascade command (another moveCascadeTo, openClaw, homing) cancels an older one.
+void moveCascadeTo(double target, int timeoutMs = 2000, bool async = true);
+/// Blocks until every moveCascadeTo() still running has finished (reached target or timed out).
+void waitForCascade();
 /// Stops any moveCascadeTo() still running (like a background lift). Call before driving the cascade by hand.
 void stopCascadeMove();
 /// Keeping the cascade down against the rubber bands: below this height the cascade is pushed down

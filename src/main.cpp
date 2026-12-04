@@ -533,7 +533,7 @@ void L1Button(){
             L1Bool = true; // keeps opcontrol's cascadeIdle() off the lift
             pros::Task liftTask([job]() {
                 pros::delay((uint32_t)CLAW_CLOSE_MS); // let the claw close first
-                if (l1Job == job) moveCascadeTo(GRAB_LIFT_IN);
+                if (l1Job == job) moveCascadeTo(GRAB_LIFT_IN, 2000, false); // blocking: L1Bool clears after
                 if (l1Job == job) L1Bool = false;
             });
         };
@@ -545,7 +545,7 @@ void L1Button(){
             uint32_t job = ++l1Job;
             L1Bool = true;
             pros::Task dropTask([job]() {
-                moveCascadeTo(0);
+                moveCascadeTo(0, 2000, false); // blocking: L1Bool clears after
                 if (l1Job == job) L1Bool = false;
             });
         };

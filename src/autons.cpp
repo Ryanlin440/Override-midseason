@@ -65,7 +65,6 @@ static void homeCascadeNow(int timeoutMs) {
     constexpr int   STALL_MS = 150;     // moved less than STALL_IN in this long = on the hard stop
     constexpr float STALL_IN = 0.05f;
 
-    ++cascadeOwner; // stop any cascade move still running
     cascade.set_brake_mode(pros::MotorBrake::hold);
     uint32_t start = pros::millis();
     float startPos = getCascadeInches();
@@ -101,18 +100,24 @@ void homeCascade(int timeoutMs) {
     waitForCascadeHome(); // one at a time
     if (cascadeHomed) return; // already zeroed this power cycle
     cascadeHoming = true;
+    ++cascadeOwner; // stop any cascade move still running
     homeCascadeNow(timeoutMs);
 }
 
 void homeCascadeAsync(int timeoutMs) {
     if (cascadeHomed || cascadeHoming) return; // already zeroed, or homing right now
     cascadeHoming = true; // set before the task starts so a moveCascadeTo() right after waits
+    ++cascadeOwner; // stop any cascade move still running (done here, not in the task, so a
+                    // moveCascadeTo() called right after this isn't cancelled by the homing task)
     pros::Task homeTask([timeoutMs]() { homeCascadeNow(timeoutMs); });
 }
 
-void moveCascadeTo(double targetInches, int timeoutMs) {
+// Number of moveCascadeTo() calls still running (async ones count from the moment they're called).
+static std::atomic<int> cascadeMovesRunning{0};
+
+// The actual PID loop. `me` is the owner number claimed by the caller.
+static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
     waitForCascadeHome(); // don't move until the sensor is zeroed
-    uint32_t me = ++cascadeOwner;
     cascade_pid.reset();
     uint32_t start = pros::millis();
 
@@ -145,10 +150,30 @@ void moveCascadeTo(double targetInches, int timeoutMs) {
     }
 }
 
+void moveCascadeTo(double targetInches, int timeoutMs, bool async) {
+    // Claim the cascade right now (not inside the task), so call order decides who wins.
+    uint32_t me = ++cascadeOwner;
+    ++cascadeMovesRunning;
+    if (async) {
+        pros::Task moveTask([=]() {
+            runCascadeMove(targetInches, timeoutMs, me);
+            --cascadeMovesRunning;
+        });
+    } else {
+        runCascadeMove(targetInches, timeoutMs, me);
+        --cascadeMovesRunning;
+    }
+}
+
+void waitForCascade() {
+    while (cascadeMovesRunning > 0) pros::delay(10);
+}
+
 void stopCascadeMove() { ++cascadeOwner; }
 
 void openClaw(int lowerMs = 450) {
     waitForCascadeHome();
+    waitForCascade(); // let a moveCascadeTo() that's still going reach its height before scoring
     ++cascadeOwner; // stop a background lift that's still running
     uint32_t start = pros::millis();
     while (pros::millis() - start < (uint32_t)lowerMs) {
@@ -159,7 +184,7 @@ void openClaw(int lowerMs = 450) {
     clawBool = false;
     claw.set_value(clawBool); // open
     
-    moveCascadeTo(0); // keep going down to 0
+    moveCascadeTo(0, 2000, false); // keep going down to 0 (blocking, like before)
 };
 
 // Creeps forward until the claw sensor sees something (or timeoutMs runs out), then closes the
@@ -190,7 +215,7 @@ void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, 
     // creep forward until the sensor says grab, or the time runs out
     uint32_t start = pros::millis();
     while (pros::millis() - start < (uint32_t)timeoutMs && !shouldClose()) {
-        chassis.arcade(40, 0);
+        chassis.arcade(70, 0);
         pros::delay(10);
     }
     chassis.arcade(0, 0);
@@ -204,7 +229,7 @@ void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, 
     pros::Task liftTask([=]() {
         pros::delay(CLAW_CLOSE_MS + liftDelayMs); // wait for the claw to close, plus any extra
         if (cascadeOwner != me) return; // something else moved the cascade during the wait
-        moveCascadeTo(cascadeLift);
+        moveCascadeTo(cascadeLift, 2000, false); // already in a task
     });
 }
 
@@ -235,7 +260,7 @@ void movementNearSide(){
     chassis.setPose(-63, 0, 90);
     // distanceReset(90, false, true);
     //Toggling
-    toggleAuto(2000);
+    // toggleAuto(2000);
     moveCascadeTo(justPinAlliance, 500);
     // Scoring first pin
     chassis.turnToPoint(-59, 0, 500);
@@ -244,76 +269,76 @@ void movementNearSide(){
     openClaw(400);
     // Getting out of way
     chassis.arcade(-127,0);
-    pros::delay(100);
+    pros::delay(150);
     // Getting first pin/cup stack
-    chassis.turnToPoint(-28, -21, 1000);
-    chassis.moveToPoint(-28, -21, 1000);
+    chassis.turnToPoint(-30, -16, 1000);
+    chassis.moveToPoint(-30, -16, 1000);
     closeClawSearching(stack1Alliance);
-    chassis.turnToPoint(-42, -20, 1000);
-    chassis.moveToPoint(-42, -20, 1000, {});//high is curvier
+    chassis.turnToPoint(-42, -25, 1000);
+    chassis.moveToPoint(-42, -25, 1000, {});//high is curvier
     pros::delay(400);
     openClaw(400);
-    moveCascadeTo(0);
     // Getting second pin/cup stack & scoring
     chassis.arcade(-127,0);
-    pros::delay(400);
+    pros::delay(300);
     
-    chassis.turnToPoint(-42, -40, 500);
-    chassis.moveToPoint(-42, -40, 1000);
-    closeClawSearching(stack3Alliance);
+    chassis.turnToPoint(-38, -39, 500);
+    chassis.moveToPoint(-38, -39, 1000);
+    closeClawSearching(stack2Alliance);
     chassis.turnToPoint(-45, -24, 500);
     pros::delay(500);
     chassis.moveToPoint(-45, -24, 1000);
-    openClaw(400);
+    pros::delay(200);
+    openClaw(600);
 }
 
 void resettingForSkillsFirstGoal(int height){
     // Resetting
     chassis.arcade(-127, 0);
-    pros::delay(200);
-    chassis.turnToPoint(-65, -59, 500);
-    chassis.moveToPoint(-65, -59, 500);
+    pros::delay(450);
 
     // Grabbing from matchloader
-    chassis.turnToPoint(-65, -59, 500);
-    chassis.moveToPoint(-65, -59, 500, {}, false);
+    chassis.turnToPoint(-63, -58.5, 500);
+    chassis.moveToPoint(-63, -58.5, 750, {}, false);
     closeClawReg();
 
     // Resetting #2
     chassis.moveToPoint(-47, -59, 1000, {.forwards = false});
     pros::delay(200);
-    moveCascadeTo(height, 1000);
+    moveCascadeTo(height, 2000);
 }
 
-void skillsFirstGoal(){
-    resettingForSkillsFirstGoal(stack3Alliance);
+void skillsFirstGoal(double height){
+    resettingForSkillsFirstGoal(height);
 
     // Scoring
-    chassis.turnToPoint(-47, -30, 500);
-    chassis.moveToPoint(-47, -30, 500, {}, false);
-    openClaw(200);
+    chassis.turnToPoint(-45, -30, 500);
+    chassis.moveToPoint(-45, -30, 500, {}, false);
+    pros::delay(500);
+    openClaw(400);
 }
 
 void spinMoveToGoal(){
     // Spin moveeeee
-    // chassis.turnToPoint(-38, -47, 500, {.forwards = false, .minSpeed = 127});
-    chassis.arcade(-127, 0);
-    pros::delay(200);
-    // Spin moveeeee part 2
-    chassis.turnToPoint(-30, -49, 800, {.minSpeed=127, .earlyExitRange=5});
-    chassis.moveToPoint(-30, -49, 500, {}, false);
+    chassis.turnToPoint(-26, -51, 800);
+    chassis.moveToPoint(-26, -51, 1000, {}, false);
     openClaw();
 }
 
-void spinMoveReverse(){
+void spinMoveReverse(double height){
     // Get into position
     chassis.arcade(-127, 0);
-    pros::delay(100);
+    pros::delay(250);
 
     // Move to Matchloader
-    chassis.turnToPoint(-65, -59, 1000);
-    chassis.moveToPoint(-65, -59, 1000, {}, false);
+    chassis.turnToPoint(-63, -59, 500);
+    chassis.moveToPoint(-63, -59, 1500, {}, false);
     closeClawReg();
+
+    // Resetting #2
+    chassis.arcade(-127, 0);
+    pros::delay(250);
+    moveCascadeTo(height, 2000);
 
 }
 
@@ -442,10 +467,10 @@ void FarSideAutonAWP() {
 void SkillsAuton() {
     movementNearSide();
     // Loop #1 on near side Alliance goal, stack #1
-    skillsFirstGoal();
+    skillsFirstGoal(stack3Alliance);
 
     // Loop #2 on near side Alliance goal, stack #2
-    skillsFirstGoal();
+    skillsFirstGoal(stack4Alliance);
 
     // This grabs from matchloader only the pin, ends at the middle point, stack #3
     resettingForSkillsFirstGoal(justPinAlliance);
@@ -455,60 +480,37 @@ void SkillsAuton() {
         spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
-        spinMoveReverse();
-        pros::delay(waitTimeClearingMatchloader);
-        moveCascadeTo(justPinAlliance, 500);
+        spinMoveReverse(stack1Alliance);
 
-        // Goes to reset point.
-        chassis.moveToPoint(-47, -59, 500, {.forwards = false});
 
     // Loop #2 on far side Alliance goal, stack #4
         //Spin move, ends at the goal
         spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
-        spinMoveReverse();
-        pros::delay(waitTimeClearingMatchloader);
-        moveCascadeTo(stack2Alliance, 500);
+        spinMoveReverse(stack2Alliance);
 
-        // Goes to reset point.
-        chassis.moveToPoint(-47, -59, 500, {.forwards = false});
 
     // Loop #3 on far side Alliance goal, stack #5
         //Spin move, ends at the goal
         spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
-        spinMoveReverse();
-        pros::delay(waitTimeClearingMatchloader);
-        moveCascadeTo(stack3Alliance, 1000);
-
-        // Goes to reset point.
-        chassis.moveToPoint(-47, -59, 500, {.forwards = false});
+        spinMoveReverse(stack3Alliance);
 
     // Loop #4 on far side Alliance goal, stack #6.
         //Spin move, ends at the goal
         spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
-        spinMoveReverse();
-        pros::delay(waitTimeClearingMatchloader);
-        moveCascadeTo(stack4Alliance, 1000);
-
-        // Goes to reset point.
-        chassis.moveToPoint(-47, -59, 500, {.forwards = false});
+        spinMoveReverse(stack4Alliance);
 
     // Loop #5 on far side Alliance goal, last pin.
         //Spin move, ends at the goal
         spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
-        spinMoveReverse();
-        pros::delay(waitTimeClearingMatchloader);
-        moveCascadeTo(justPinMiddle, 500);
-
-        // Goes to reset point.
-        chassis.moveToPoint(-47, -59, 500, {.forwards = false});
+        spinMoveReverse(justPinMiddle);
 
     // Go toggle
     chassis.turnToPoint(-10, -59, 500, {.forwards = false});

@@ -9,7 +9,8 @@
 // ---------------------------------------------------------------------------
 // Auton selector -- shown on controller line 2 and brain line 6. Left/Right on
 // the controller or the brain's left/right buttons to choose; both stay in sync.
-//   1st X: locks in the route.
+//   1st X: locks in the route, homes the cascade, then waits for the preload pin
+//          in the claw sensor and clamps it (X skips the wait; not for "Driver").
 //   2nd X: starts the route (only without a competition switch/field; on a
 //          switch/field, autonomous() starts it instead).
 // The selector never sets the robot's position: each route calls chassis.setPose()
@@ -110,9 +111,44 @@ void autonSelector() {
     }
 
     autonLocked = true;
-    homeCascadeAsync(); // zero the cascade on the hard stop now, while waiting for the 2nd X
     AutonRoute& route = autons[selectedAuton];
     screenPrint(SCREEN_AUTON, "Auton: %s [%s] (locked)", route.name, allianceName());
+
+    // No switch here, so the motors work: put the cascade on the hard stop and zero it now.
+    // (On a switch/field the robot is disabled during initialize, so runAuton() does it instead.)
+    pros::delay(60); // the controller drops prints sent too close together
+    controller.print(2, 0, "Homing...     ");
+    homeCascade();
+
+    // Hold until the claw sensor sees the preload pin, then clamp it. X skips (no clamp).
+    // Only for real routes - "Driver" goes straight to driver control.
+    if (route.run) {
+        constexpr int PIN_DIST_MM = 50; // same grab distance as L1Button()
+        constexpr int PIN_STEADY_MS = 200; // must see it this long, so a hand going past doesn't clamp
+        pros::delay(60);
+        controller.print(2, 0, "Load pin X=skp");
+        uint32_t seenSince = 0;
+        uint32_t lastPrint = pros::millis();
+        while (true) {
+            if (pros::competition::is_connected()) break; // plugged into a switch: autonomous() takes over
+            if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) break; // skip, claw stays open
+            int dist = clawSensor.get_distance();
+            bool seen = dist > 0 && dist <= PIN_DIST_MM;
+            uint32_t now = pros::millis();
+            if (!seen) seenSince = 0;
+            else if (seenSince == 0) seenSince = now;
+            else if (now - seenSince >= (uint32_t)PIN_STEADY_MS) {
+                clawBool = true; // true = closed
+                claw.set_value(clawBool);
+                break;
+            }
+            if (now - lastPrint > 250) {
+                controller.print(2, 0, "Load pin X=skp");
+                lastPrint = now;
+            }
+            pros::delay(10);
+        }
+    }
 
     // step 2: wait for the second X to start.
     if (route.run) {
@@ -149,7 +185,7 @@ void runAuton() {
     autonRunning = true; // keeps the driver button task off the arm/claw
     // On a switch/field the motors can't move while disabled, so the cascade couldn't be homed at
     // the X press: do it now, in the background while the route starts driving. Without a switch
-    // it was already homed at the first X, so this does nothing.
+    // it was already homed after the first X, so this does nothing.
     homeCascadeAsync();
     if (autons[selectedAuton].run) autons[selectedAuton].run();
     autonRunning = false;
