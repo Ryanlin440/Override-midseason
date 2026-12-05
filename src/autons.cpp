@@ -518,7 +518,7 @@ void FarSideAutonNoDiagonal(){//go for far wall
 }
 
 void SkillsAuton() {
-    /*
+    // /*
     isRed=true;
     movementNearSide();
     // Loop #1 on near side Alliance goal, stack #1
@@ -562,7 +562,7 @@ void SkillsAuton() {
 
 
     // Go toggle
-    // chassis.turnToPoint(-10, -59, 500, {.forwards = false});
+    chassis.turnToPoint(-10, -59, 500, {.forwards = false});
     chassis.moveToPoint(-10, -59, 1000, {.forwards = false, .earlyExitRange = 5});
 
     // Touch the wall
@@ -578,28 +578,30 @@ void SkillsAuton() {
     chassis.moveToPoint(0, 0, 1000, {.minSpeed = 127}, false);
     openClaw();
     // return;
-    */
+    // */
 
     //saving time delete after
-    chassis.setPose(2.41,-6.18, 270);
+    // chassis.setPose(2.41,-6.18, 270);
     chassis.turnToPoint(7, 7, 1000, {.forwards = false});
     chassis.moveToPoint(7, 7, 1000, {.forwards = false});
     // return ;
     // Grab first stack
-    chassis.turnToPoint(13, 12, 1000, {}, false);
+    chassis.turnToPoint(36, 36, 1000, {}, false);
     // return;
     // return;
+    // pros::delay(10000);
     // chassis.moveToPoint(23.5, 23.5, 1000, {.earlyExitRange = 10});
-    closeClawSearching(stack1Middle, 0, 2000);
+    closeClawSearching(stack1Middle+2, 0, 2000);
 
     scoreMiddle();
 
     chassis.moveToPoint(10, 10, 1000, {.forwards = false});
 
     // Grab second stack
-    chassis.turnToPoint(34, 37, 1000, {}, false);
-    chassis.moveToPoint(34, 37, 2000);
-    closeClawSearching(stack2Middle);
+    chassis.turnToPoint(36, 36, 1000, {}, false);
+    chassis.moveToPoint(36, 36, 2000);
+    // pros::delay(10000);
+    closeClawSearching(stack2Middle+2);
 
     scoreMiddle();
 
