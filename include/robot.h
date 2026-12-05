@@ -279,7 +279,7 @@ void startUkf();
 extern bool ukfEnabled;
 
 void closeClaw(int timeoutMs, double cascadeLift, int liftDelayMs);
-void openClaw(int lowerMs);
+void openClaw(int lowerMs, bool async);
 
 
 void NearSideAutonOneStack();
