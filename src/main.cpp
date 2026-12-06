@@ -59,7 +59,7 @@ pros::MotorGroup cascade ({-16, 15}, pros::v5::MotorGears::blue);//2 11w
 pros::Rotation cascade_sensor(-3);
 lemlib::PID cascade_pid(48.7,4,300,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
 float getCascadeInches() {
-    // sensor is zeroed at the hard stop by homeCascade()
+    // never homed: 0 is wherever the cascade sat when initialize() reset the sensor
     return (cascade_sensor.get_position() / 100.0f) * INCHES_PER_DEGREE + CASCADE_HARDSTOP_IN;
 }
 // moveCascadeTo() is in autons.cpp, under "Helper functions for robot mechanics"
@@ -438,7 +438,7 @@ void opcontrol() {
     // pros::delay(1000000);
     
     // autonomous();
-    if (!cascadeHomed) homeCascade(); // auton already homed it on a field; driver skills / no auton didn't
+    // if (!cascadeHomed) homeCascade(); // auton already homed it on a field; driver skills / no auton didn't
     L1Button();
     while (true) {
 
@@ -457,14 +457,18 @@ void opcontrol() {
 
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L2)){
             wedgeBool = !wedgeBool;
+            if(toucherRightBool || toucherLeftBool) wedgeBool = false;
             wedge.set_value(wedgeBool);
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y)){
             toucherRightBool = !toucherRightBool;
+            if(wedgeBool) toucherRightBool = false;
             toucherRight.set_value(toucherRightBool);
+            
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT)){
             toucherLeftBool = !toucherLeftBool;
+            if(wedgeBool) toucherLeftBool = false;
             toucherLeft.set_value(toucherLeftBool);
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_LEFT)){

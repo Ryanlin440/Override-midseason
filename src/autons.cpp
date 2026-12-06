@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 // Tune from 2in -4in
-double heightClearance = 5;
+double heightClearance = 10;
 int waitTimeClearingMatchloader = 200;
 
 // Stack Heights
@@ -62,7 +62,7 @@ static void waitForCascadeHome() {
 static void homeCascadeNow(int timeoutMs) {
     constexpr int   HOME_POWER = 127;    // down power while homing - raise if the bands stop it before the hard stop
     constexpr int   GRACE_MS = 300;     // ignore the stall check while it starts moving
-    constexpr int   STALL_MS = 150;     // moved less than STALL_IN in this long = on the hard stop
+    constexpr int   STALL_MS = 500;     // moved less than STALL_IN in this long = on the hard stop
     constexpr float STALL_IN = 0.05f;
 
     cascade.set_brake_mode(pros::MotorBrake::hold);
@@ -71,7 +71,7 @@ static void homeCascadeNow(int timeoutMs) {
     float windowPos = startPos;       // position at the start of the current stall window
     uint32_t windowStart = start;
     bool stalled = false;
-    while (pros::millis() - start < (uint32_t)timeoutMs) {
+    while (pros::millis() - start < (uint32_t)timeoutMs+1000) {
         cascade.move(-HOME_POWER);
         uint32_t now = pros::millis();
         float pos = getCascadeInches();
@@ -128,15 +128,13 @@ static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
         float error = targetInches - current_pos_inches;
         float output = cascade_pid.update(error);
 
-        // Below 0: the PID output is tiny this close to 0, so boost it to make sure it comes back up.
-        constexpr float BELOW_ZERO_BOOST = 40.0f; // min upward power while below 0 - raise if it still sags
-        if (current_pos_inches < 0) output = std::max(output, BELOW_ZERO_BOOST);
-
         output = std::clamp(output, -127.0f, 127.0f);
         cascade.move(output);
 
-        // stop when at target (and not below 0) or the timer runs out
-        bool atTarget = std::abs(error) < .3 && current_pos_inches >= 0;
+        // stop when at target or the timer runs out. No homing, so the real bottom can read below 0:
+        // when aimed at the bottom and already at or below the target, it's done - don't lift it back up.
+        bool atBottom = targetInches <= CASCADE_HOLD_DOWN_ZONE_IN && current_pos_inches <= targetInches;
+        bool atTarget = std::abs(error) < .3 || atBottom;
         if (atTarget || pros::millis() - start > (uint32_t)timeoutMs) {
             cascade.set_brake_mode(pros::MotorBrake::hold);
             // aimed at the bottom (or ended up there): keep pushing down so the bands can't lift it,
@@ -154,6 +152,7 @@ void moveCascadeTo(double targetInches, int timeoutMs, bool async) {
     // Claim the cascade right now (not inside the task), so call order decides who wins.
     uint32_t me = ++cascadeOwner;
     ++cascadeMovesRunning;
+    // targetInches+=5;//prob remov this 
     if (async) {
         pros::Task moveTask([=]() {
             runCascadeMove(targetInches, timeoutMs, me);
@@ -269,15 +268,15 @@ void movementNearSide(){
     // Scoring first pin
     chassis.turnToPoint(-59, 0, 500);
     chassis.moveToPoint(-59, 0, 500, {.minSpeed = 127});
-    chassis.moveToPoint(-50, -16, 1000, {}, false);//y is really off
+    chassis.moveToPoint(-50, -19, 1000, {}, false);//y is really off
     openClaw(400);
 
     // Getting out of way
     chassis.moveToPoint(-43, -8, 500, {.forwards = false});
 
     // Getting first pin/cup stack
-    chassis.turnToPoint(-30, -16, 1000);//-30, -16 is fine at milo house
-    chassis.moveToPoint(-30, -16, 1000);
+    chassis.turnToPoint(-30, -18, 1000);//-30, -16 is fine at milo house
+    chassis.moveToPoint(-30, -18, 1000);
     closeClawSearching(stack1Alliance);
     chassis.turnToPoint(-42, -23, 500);//-42, -25 works milo
     chassis.moveToPoint(-42, -23, 1000, {});//high is curvier
@@ -396,33 +395,35 @@ void movementFarSide (){
 
     //Toggling
     toggleAuto();
-    moveCascadeTo(justPinAlliance, 500, true);
+    moveCascadeTo(justPinAlliance+1, 900, true);
 
     // Getting to goal
     chassis.turnToPoint(0, -59, 500);
     chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
 
     // Scoring first pin
-    chassis.moveToPoint(-16, -50, 1000, {}, false);
+    chassis.moveToPoint(-19, -50, 1000, {}, false);
     openClaw(400);
 
     // Getting out of way
-    chassis.arcade(-127,0);
-    pros::delay(150);
+    // chassis.arcade(-127,0);
+    // pros::delay(200);
+    chassis.turnToPoint(-5, -47, 500, {.forwards=false});
+    chassis.moveToPoint(-5, -47, 500, {.forwards=false});
 
     // Getting in position for wall stack
-    chassis.turnToPoint(-19, -58, 500);
-    chassis.moveToPoint(-19, -58, 2000, {.earlyExitRange=6});
+    chassis.turnToPoint(-19.5, -61, 500);
+    chassis.moveToPoint(-19.5, -61, 2000, {.earlyExitRange=1});
 
     // Getting wall stack
-    chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
+    chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
     closeClawReg();
     
 
     // Clearing
     chassis.turnToPoint(0, -51, 500, {.forwards = false});
     chassis.moveToPoint(0, -51, 500, {.forwards = false});
-    moveCascadeTo(stack1Neutral, 500);
+    moveCascadeTo(stack1Neutral+2, 1000);
 
     // Going to goal & scoring
     chassis.turnToPoint(20, -53, 500, {.minSpeed=100,.earlyExitRange=3});
@@ -437,42 +438,44 @@ void movementFarSide (){
 
 
     // Getting in position for wall stack
-    chassis.turnToPoint(18, -58, 500);
-    chassis.moveToPoint(18, -58, 2000, {.earlyExitRange = 6});
+    chassis.turnToPoint(20, -59, 500);
+    chassis.moveToPoint(20, -59, 2000, {.earlyExitRange = 1});
 
     // Getting wall stack
-    chassis.swingToHeading(170, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
+    chassis.swingToHeading(170, DriveSide::RIGHT, 700, {.minSpeed=90,.earlyExitRange=4}, false);
     closeClawReg();
 
     // Clearing
     chassis.turnToPoint(0, -51, 500, {.forwards = false});
     chassis.moveToPoint(0, -51, 500, {.forwards = false});
-    moveCascadeTo(stack1Alliance, 500);
+    moveCascadeTo(stack1Alliance, 1000);
 
     // Going to goal & scoring
-    chassis.turnToPoint(-18, -49, 500);
-    chassis.moveToPoint(-18, -49, 500, {}, false);
+    chassis.turnToPoint(-21, -47, 500);
+    chassis.moveToPoint(-21, -47, 1000, {}, false);
     openClaw(400);
-
+    return;
     // Clearing for middle stack
     chassis.moveToPoint(-9, -47, 500, {.forwards = false});
 }
 void FarSideAutonAWP() {
-    movementFarSide();
 
+    movementFarSide();
+    return;
     // Grabbing middle stack
-    chassis.turnToPoint(-20, -27, 500);
-    chassis.moveToPoint(-20, -27, 500);
+    chassis.turnToPoint(-21, -27, 500);
+    chassis.moveToPoint(-21, -27, 500, {.earlyExitRange=1});
     closeClawSearching(stack1Neutral);
     moveCascadeTo(stack2Alliance);
-    chassis.turnToPoint(-23, -40, 500);
-    chassis.moveToPoint(-23, -40, 1000);
+    chassis.turnToPoint(-24, -41, 500);
+    pros::delay(200);
+    chassis.moveToPoint(-24, -41, 1000);
     openClaw(200);
     pros::delay(100);
 
     chassis.arcade(-127,0);
-    pros::delay(300);
-    
+    pros::delay(10);
+    return;
     chassis.turnToPoint(-38, -39, 500);
     chassis.moveToPoint(-38, -39, 1000);
     closeClawSearching(stack2Alliance);
@@ -487,8 +490,8 @@ void FarSideAutonNoDiagonal(){//go for far wall
     movementFarSide();
 
     // going to far wall stack
-    chassis.turnToPoint(-57, 17, 500);
-    chassis.moveToPoint(-57, 17, 2500);
+    chassis.turnToPoint(-58, 17, 500);
+    chassis.moveToPoint(-58, 17, 2500);
 
     // Getting wall stack
     chassis.swingToHeading(300, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
@@ -503,10 +506,12 @@ void FarSideAutonNoDiagonal(){//go for far wall
     chassis.moveToPoint(-45, 18, 2000, {.earlyExitRange=2}, false);
     openClaw(400);
 
+
     // Toggling
     // chassis.swingToHeading(90, DriveSide::LEFT, 300, {.maxSpeed=127});
     chassis.arcade(-127,0);
     pros::delay(120);
+    return;
     chassis.moveToPoint(-70, 0, 1000, {.forwards = false, .minSpeed = 127});
     toggleAuto(1000);
     // pros::delay(450);
@@ -594,7 +599,7 @@ void SkillsAuton() {
     closeClawSearching(stack1Middle+2, 0, 2000);
 
     scoreMiddle();
-
+    return;
     chassis.moveToPoint(10, 10, 1000, {.forwards = false});
 
     // Grab second stack

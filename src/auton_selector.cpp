@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 // Auton selector -- shown on controller line 2 and brain line 6. Left/Right on
 // the controller or the brain's left/right buttons to choose; both stay in sync.
-//   1st X: locks in the route, homes the cascade, then waits for the preload pin
+//   1st X: locks in the route, then waits for the preload pin
 //          in the claw sensor and clamps it (X skips the wait; not for "Driver").
 //   2nd X: starts the route (only without a competition switch/field; on a
 //          switch/field, autonomous() starts it instead).
@@ -115,11 +115,7 @@ void autonSelector() {
     AutonRoute& route = autons[selectedAuton];
     screenPrint(SCREEN_AUTON, "Auton: %s [%s] (locked)", route.name, allianceName());
 
-    // No switch here, so the motors work: put the cascade on the hard stop and zero it now.
-    // (On a switch/field the robot is disabled during initialize, so runAuton() does it instead.)
-    pros::delay(60); // the controller drops prints sent too close together
-    controller.print(2, 0, "Homing...     ");
-    homeCascade();
+    // The cascade is never homed: its zero is wherever it sat when initialize() reset the sensor.
 
     // Hold until the claw sensor sees the preload pin, then clamp it. X skips (no clamp).
     // Only for real routes - "Driver" goes straight to driver control.
@@ -184,10 +180,7 @@ bool autonRunning = false;
 
 void runAuton() {
     autonRunning = true; // keeps the driver button task off the arm/claw
-    // On a switch/field the motors can't move while disabled, so the cascade couldn't be homed at
-    // the X press: do it now, in the background while the route starts driving. Without a switch
-    // it was already homed after the first X, so this does nothing.
-    homeCascadeAsync();
+    // No homing here: the cascade zero is wherever the sensor was reset in initialize().
     if (autons[selectedAuton].run) autons[selectedAuton].run();
     autonRunning = false;
 }
