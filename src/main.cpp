@@ -55,8 +55,8 @@ constexpr float TRACKING_WHEEL_DIAMETER = 2.0f;
 lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
 lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 
-pros::MotorGroup cascade ({-16, 15}, pros::v5::MotorGears::blue);//2 11w
-pros::Rotation cascade_sensor(-3);
+pros::MotorGroup cascade ({16, -15}, pros::v5::MotorGears::blue);//2 11w
+pros::Rotation cascade_sensor(3);
 lemlib::PID cascade_pid(48.7,4,300,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
 float getCascadeInches() {
     // never homed: 0 is wherever the cascade sat when initialize() reset the sensor
@@ -197,7 +197,7 @@ void initialize() {
     chassis.calibrate(); // calibrate sensors
     cascade_sensor.reset_position();
     cascade.move_velocity(0);
-    cascade.set_brake_mode(pros::MotorBrake::hold);
+    cascade.set_brake_mode_all(pros::MotorBrake::hold);
 
 
     // So we aren't touching the toggle when match starts
@@ -482,13 +482,14 @@ void opcontrol() {
             cascade.move(127); // Move Up
         }
         else if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)){
-            stopCascadeMove();
+            /*stopCascadeMove();
             // Only allow reverse if it is above 0
             if (cascadePos > 0.011) {
                 cascade.move(cascadeDownSpeed());
             } else {
                 cascadeIdle(); // at the bottom: push down gently so it stays there
-            }
+            }*/
+           cascade.move(-127);
         }
         else{
             if(!L1Bool)

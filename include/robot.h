@@ -121,7 +121,7 @@ constexpr int CASCADE_HOLD_DOWN_POWER = 15;
 /// Stops the cascade: pushes it down at the bottom (see above), holds it anywhere else.
 void cascadeIdle();
 /// How far (inches) the cascade lifts after grabbing. Used by L1Button() and closeClaw().
-constexpr double GRAB_LIFT_IN = 8;
+constexpr double GRAB_LIFT_IN = 2;
 
 constexpr float HS_AXLE_DIAMETER = 0.8f; 
 constexpr float CASCADE_TRAVEL_SCALE = 2.906f; // was 2.355; x1.234 from measured heights (7.8->9, 15.13->19.5, 18.57->22.5)
