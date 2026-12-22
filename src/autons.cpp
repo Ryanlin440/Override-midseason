@@ -261,15 +261,71 @@ void movementNearSide(){
     //Setting up inital Pos
     clawBool=true;
     claw.set_value(clawBool);
-    chassis.setPose(-63, 0, 90);
+    chassis.setPose(-63, 0, 0);
+
     //Toggling
-    toggleAuto(2000);
-    moveCascadeTo(justPinAlliance, 500, true);
+    toggleAuto();
+    moveCascadeTo(justPinAlliance+1, 900, true);
+
+    // Getting to goal
+    chassis.turnToPoint(-61, 0, 500);
+    chassis.moveToPoint(-61, 0, 500, {.minSpeed = 127});
+
     // Scoring first pin
-    chassis.turnToPoint(-59, 0, 500);
-    chassis.moveToPoint(-59, 0, 500, {.minSpeed = 127});
-    chassis.moveToPoint(-50, -19, 1000, {}, false);//y is really off
+    chassis.moveToPoint(-50, -19, 1000, {}, false);
     openClaw(400);
+
+    // Getting out of way
+
+    chassis.turnToPoint(-60, -5, 500, {.forwards=false});
+    chassis.moveToPoint(-60, -5, 500, {.forwards=false});
+
+    // Getting in position for wall stack
+    chassis.turnToPoint(-63, -12, 500);
+    chassis.moveToPoint(-63, -12, 2000, {.earlyExitRange=1});
+
+    // Getting wall stack
+    chassis.swingToHeading(260, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=2}, false);
+    closeClawReg();
+    
+
+    // Clearing
+    chassis.turnToPoint(-51, 0, 500, {.forwards = false});
+    chassis.moveToPoint(-51, 0, 500, {.forwards = false});
+    moveCascadeTo(stack1Neutral+2, 1000);
+
+    // Going to goal & scoring
+    chassis.turnToPoint(-49, -20, 500, {.minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(-49, -20, 800, {.earlyExitRange=2}, false);
+    openClaw(250);
+    
+
+    // ---------- The reverse-----------
+
+    // Getting out of way
+    chassis.turnToPoint(-60, 5, 500, {.forwards=false});
+    chassis.moveToPoint(-60, 5, 500, {.forwards=false});
+
+    // Getting in position for wall stack
+    chassis.turnToPoint(-63, 12, 500);
+    chassis.moveToPoint(-63, 12, 2000, {.earlyExitRange=1});
+
+    // Getting wall stack
+    chassis.swingToHeading(280, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=2}, false);
+    closeClawReg();
+    
+
+    // Clearing
+    chassis.turnToPoint(-51, 0, 500, {.forwards = false});
+    chassis.moveToPoint(-51, 0, 500, {.forwards = false});
+    moveCascadeTo(stack1Neutral+2, 1000);
+
+    // Going to goal & scoring
+    chassis.turnToPoint(-49, 20, 500, {.minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(-49, 20, 800, {.earlyExitRange=2}, false);
+    openClaw(250);
+
+    //transition needs fixing
 
     // Getting out of way
     chassis.moveToPoint(-43, -8, 500, {.forwards = false});
