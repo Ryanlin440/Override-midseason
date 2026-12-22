@@ -53,11 +53,11 @@ pros::Rotation horizontal_rotation_sensor(-9);
 constexpr float TRACKING_WHEEL_DIAMETER = 2.0f;
 // lemlib::TrackingWheel ohh(&vertical_rotation_sensor, lemlib::Omniwheel::NEW_2); //////////    check this later
 
-// lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
-// lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
+lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
+lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 
-lemlib::TrackingWheel horizontal_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
-lemlib::TrackingWheel vertical_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
+// lemlib::TrackingWheel horizontal_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
+// lemlib::TrackingWheel vertical_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 
 pros::MotorGroup cascade ({16, -15}, pros::v5::MotorGears::blue);//2 11w
 pros::Rotation cascade_sensor(3);
