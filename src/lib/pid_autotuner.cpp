@@ -1,35 +1,33 @@
-/**
- * PID auto tuner: Astrom-Hagglund relay method.
- *
- * Based on jackw01/arduino-pid-autotuner (https://github.com/jackw01/arduino-pid-autotuner,
- * Copyright (c) 2016-2020 jackw01, MIT License), reworked to add hysteresis, a run-quality
- * check and a choice of tuning rules.
- *
- * How it works: instead of a PID, a relay drives the mechanism at +power until it passes the
- * target, then -power until it drops back below, over and over. That settles into a steady
- * swing. From the swing's size (a) and the relay power (d) you get the ultimate gain
- *     Ku = 4d / (pi * sqrt(a^2 - e^2))        e = hysteresis band
- * and the time for one full swing is the ultimate period Tu. A tuning rule turns Ku and Tu
- * into gains. The rule is the three RULE_* constants below (classic Ziegler-Nichols PID).
- *
- * The run is only trustworthy if every swing looks the same. The spread (how much swing size
- * or period varied between cycles) is printed; over 15% it says RERUN - lower the power.
- *
- * The gains come out in the same units lemlib::PID uses: output is motor power (-127..127),
- * error is in the sensor's units (inches or degrees), and kI/kD are per loop step. So they
- * only fit a PID that runs every LOOP_MS (10 ms), which is what LemLib's motion loops and
- * moveCascadeTo() use.
- *
- * Usage: call one of the tune*() routines from opcontrol() before its while loop. Each one
- * blocks until done (or B is pressed), then shows kP, kI, kD and windup on brain lines 5-7
- * and prints them to the PROS terminal. Cascade, angular and lateral all work the same way.
- *
- * Suggested windup: after the relay test, it slowly ramps power up (both directions) until the
- * mechanism just starts moving. That's the minimum power to overcome friction. The error where
- * P alone drops below that power is where P stalls and the integral has to finish the job:
- *     stall error = minPower / kP,   windup = 2 * stall error   (capped at 127 / kP)
- * Treat every result as a starting point and fine-tune by hand from there.
- */
+/* Automatic tuner for the controller that steers a mechanism to its target (PID).
+
+   The controller needs three numbers (kP, kI, kD) to work well. Normally you guess and adjust
+   them by hand. This file has two tools that find good starting numbers for you.
+
+   Tool 1: the "bang-bang" test (tuneCascadePID, tuneAngularPID, tuneLateralPID).
+   Instead of the normal controller, it pushes full power one way until the mechanism passes the
+   target, then full power the other way until it comes back, over and over. The robot settles into
+   a steady back-and-forth swing. How big the swing is and how long each swing takes tell us how
+   the mechanism behaves, and a standard formula (Ziegler-Nichols) turns that into kP, kI and kD.
+   This method is called the Astrom-Hagglund relay test. It is based on jackw01's
+   arduino-pid-autotuner (https://github.com/jackw01/arduino-pid-autotuner,
+   Copyright (c) 2016-2020 jackw01, MIT License), with some extra safety checks added.
+
+   The result only counts if every swing looks about the same. If the swings differ by more than
+   15%, it says RERUN. Try again with less power.
+
+   Windup suggestion: after the swing test, it slowly raises the power until the mechanism just
+   starts to move. That is the least power needed to beat friction. Near the target, the main push
+   gets too weak to beat friction, so the slow-build-up part (kI) has to finish the job. The
+   suggested windup is twice the distance from the target where that happens (with a limit).
+
+   The numbers are in the same units LemLib uses (power -127 to 127, distance in inches or
+   degrees, and they assume the controller updates every 10 ms, which LemLib and moveCascadeTo() do).
+
+   Tool 2: the turn tuner (autoTuneAngular), further down. It tunes the way a person would by hand.
+
+   How to use: call one of these from driver control before its main loop. It runs until done
+   (or until you press B), then shows kP, kI, kD and windup on brain screen lines 5-7 and prints
+   them to the computer. Treat every result as a starting point and fine-tune by hand. */
 
 #include "main.h"
 #include "pros/misc.hpp"
@@ -42,34 +40,39 @@
 
 namespace {
 
-// ------------------------------------------------- relay test (Astrom-Hagglund)
+/* ---------- the bang-bang swing test ---------- */
 
-constexpr int LOOP_MS = 10; // LemLib motion loops and moveCascadeTo() run every 10 ms
-constexpr float MAX_SPREAD = 0.15f; // cycles differing by more than this = don't trust the run
+constexpr int LOOP_MS = 10; /* how often the controller updates, in ms. Must match LemLib and moveCascadeTo() (10 ms) */
+constexpr float MAX_SPREAD = 0.15f; /* if swings differ by more than 15%, don't trust the result */
 
+/* Keeps track of the back-and-forth swing test: decides which way to push each moment,
+   and measures how big each swing is and how long it takes. */
 class RelayTest {
   public:
+    /* Sets up a test around a target, with how much power to push, a small "dead zone" around
+       the target so sensor jitter doesn't flip the direction, and how many swings to run. */
     RelayTest(float target, float power, float hysteresis, int cycles)
         : target(target), power(power), hysteresis(hysteresis), cycles(cycles) {}
 
-    /// Call right before the loop starts, with the current time in microseconds.
+    /* Starts the stopwatch. Call right before the test begins. */
     void start(uint64_t us) { tOn = tOff = us; }
 
-    /// Run once per loop with the sensor reading. Returns the power to apply, unchanged.
+    /* Called every 10 ms with the latest sensor reading. Pushes forward until the reading passes
+       the target, then pushes backward until it drops back below, and records the size and time
+       of each full swing. The first 2 swings are skipped because the motion is still settling.
+       Gives back the power to send to the motors (0 once enough swings are done). */
     float step(float input, uint64_t us) {
         if (input > hi) hi = input;
         if (input < lo) lo = input;
 
         if (on && input > target + hysteresis) {
-            // passed the target going up: push back down, start tracking the peak
             on = false;
             tOff = us;
             tHigh = tOff - tOn;
             hi = input;
         } else if (!on && input < target - hysteresis) {
-            // back below the target: one full swing done
             on = true;
-            if (cycle >= SKIP_CYCLES && stored < MAX_STORED) { // first swings are still settling
+            if (cycle >= SKIP_CYCLES && stored < MAX_STORED) {
                 amplitude[stored] = (hi - lo) / 2.0f;
                 period[stored] = (tHigh + (us - tOff)) * 1e-6f;
                 stored++;
@@ -82,11 +85,15 @@ class RelayTest {
         return on ? power : -power;
     }
 
+    /* True once all the swings have been run. */
     bool finished() const { return cycle >= cycles; }
+    /* How many swings have been done so far. */
     int getCycle() const { return cycle; }
 
-    /// Ku, Tu (seconds) and the worst cycle-to-cycle variation (0.1 = 10%). False if the
-    /// swing was too small to measure.
+    /* Averages the recorded swings and works out two numbers the tuning formula needs:
+       how strongly the mechanism reacts (ku) and how long one swing takes in seconds (tu).
+       Also gives back how much the swings differed from each other (0.1 = 10%).
+       Gives back false if the swing was too small to measure. */
     bool results(float& ku, float& tu, float& spread) const {
         if (stored < 2) return false;
         float a = 0, t = 0;
@@ -119,31 +126,32 @@ class RelayTest {
     float amplitude[MAX_STORED], period[MAX_STORED];
 };
 
-// Tuning rule: kP = RULE_KP * Ku, Ti = RULE_TI * Tu (0 = no integral), Td = RULE_TD * Tu.
-//   classic PID   0.6, 0.5, 0.125   (current)
-//   PD only       0.8, 0,   0.125   kI comes out 0; closest in shape to a kI = 0 hand tune
-//   no overshoot  0.2, 0.5, 0.33    slowest, safest
+/* The formula that turns the swing measurements into kP, kI and kD. Pick one set of three:
+     standard       0.6, 0.5, 0.125   (in use now)
+     no kI          0.8, 0,   0.125   kI comes out 0, closest to a hand tune with no kI
+     no overshoot   0.2, 0.5, 0.33    slowest, safest */
 constexpr float RULE_KP = 0.6f;
 constexpr float RULE_TI = 0.5f;
 constexpr float RULE_TD = 0.125f;
 
-// ------------------------------------------------------------ robot glue
+/* ---------- connecting the test to the robot ---------- */
 
-// Slowly ramps power from 0 in both directions until the reading moves more than moveThreshold.
-// Returns the bigger of the two powers (worst-case friction), or -1 if aborted (B) or it never
-// moved before maxPower.
+/* Finds the least power needed to get the mechanism moving (to beat friction).
+   Slowly raises the power from 0, first one way and then the other, until the sensor shows it
+   moved. It only counts movement in the direction it is pushing, so a lift sagging down while
+   being pushed up doesn't count. The power goes up slowly so motor delay doesn't make it look
+   higher than it is. Gives back the bigger of the two powers, or -1 if B was pressed or it never
+   moved before reaching the max power. */
 template <typename ReadFn, typename ApplyFn>
 float findMinPower(float moveThreshold, float maxPower, ReadFn readInput, ApplyFn applyOutput) {
-    constexpr float RAMP_STEP = 0.5f; // power added every LOOP_MS*2 - slow, so motor lag doesn't inflate it
+    constexpr float RAMP_STEP = 0.5f;
     float worst = 0;
     for (int dir : {1, -1}) {
         applyOutput(0);
-        pros::delay(500); // let it come to a full stop
+        pros::delay(500);
         float startVal = readInput();
         float power = 0;
         uint32_t wake = pros::millis();
-        // only count movement in the direction we're pushing (a lift sagging under gravity
-        // while we push up shouldn't count as "it moved")
         while ((readInput() - startVal) * dir <= moveThreshold) {
             if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_B) || power >= maxPower) {
                 applyOutput(0);
@@ -159,8 +167,10 @@ float findMinPower(float moveThreshold, float maxPower, ReadFn readInput, ApplyF
     return worst;
 }
 
-// Runs the relay test: readInput() gives the sensor value, applyOutput() drives the
-// mechanism. Press B to abort. Always leaves the mechanism stopped.
+/* Runs the whole swing test on one mechanism. It is given a way to read the sensor and a way
+   to drive the motors. Runs the swings, works out kP, kI and kD, then finds the friction power to
+   suggest a windup, and shows everything on the brain screen and computer.
+   Stops early if B is pressed or it takes too long. Always leaves the mechanism stopped. */
 template <typename ReadFn, typename ApplyFn>
 void runTuner(const char* name, float target, float maxPower, int cycles, int timeoutMs, float moveThreshold,
               float hysteresis, ReadFn readInput, ApplyFn applyOutput) {
@@ -185,7 +195,7 @@ void runTuner(const char* name, float target, float maxPower, int cycles, int ti
         if ((pros::millis() - start) % 200 < LOOP_MS) {
             screenPrint(6, "Cycle %d/%d  in: %.2f", relay.getCycle(), cycles, input);
         }
-        pros::Task::delay_until(&wake, LOOP_MS); // keeps the loop at exactly LOOP_MS
+        pros::Task::delay_until(&wake, LOOP_MS);
     }
     applyOutput(0);
 
@@ -204,17 +214,15 @@ void runTuner(const char* name, float target, float maxPower, int cycles, int ti
     }
     bool consistent = spread <= MAX_SPREAD;
 
-    // gains in lemlib::PID units: kI and kD are per loop step
     const float dt = LOOP_MS / 1000.0f;
     float kp = RULE_KP * ku;
     float ki = RULE_TI > 0 ? kp * dt / (RULE_TI * tu) : 0;
     float kd = kp * RULE_TD * tu / dt;
 
-    // Measure friction to suggest a windup range (see top of file).
     screenPrint(5, "%s: finding min power  B=skip", name);
     float minPower = findMinPower(moveThreshold, maxPower, readInput, applyOutput);
     float windup = 0;
-    if (minPower > 0 && kp > 0) windup = std::fmin(2.0f * minPower / kp, 127.0f / kp); // past the cap P is maxed
+    if (minPower > 0 && kp > 0) windup = std::fmin(2.0f * minPower / kp, 127.0f / kp);
 
     screenPrint(5, "%s tuned%s", name, consistent ? ":" : ": RERUN, lower power");
     screenPrint(6, "kP %.3f  kI %.5f", kp, ki);
@@ -223,16 +231,16 @@ void runTuner(const char* name, float target, float maxPower, int cycles, int ti
            consistent ? "" : "  <-- cycles disagreed, rerun at lower power");
 }
 
-} // namespace
+} /* namespace */
 
-// Cascade lift. Oscillates around targetInches, so pick a height in the middle of
-// its travel where swinging a bit either way won't hit the top or bottom.
-// Result goes in cascade_pid (src/main.cpp).
+/* Tunes the cascade lift. The lift swings up and down around targetInches, so pick a height in
+   the middle of its travel where it won't hit the top or bottom. Driver buttons for the lift and
+   claw are paused while it runs. Put the results in cascade_pid in src/main.cpp. */
 void tuneCascadePID(float targetInches, float maxPower) {
     bool wasRunning = autonRunning;
-    autonRunning = true; // keep the driver button task off the cascade/claw
+    autonRunning = true;
     cascade.set_brake_mode(pros::MotorBrake::coast);
-    runTuner("Cascade", targetInches, maxPower, 10, 15000, 0.05f, 0.05f, // moved = 0.05 in, hysteresis = 0.05 in
+    runTuner("Cascade", targetInches, maxPower, 10, 15000, 0.05f, 0.05f, /* counts as moved after 0.05 in, dead zone 0.05 in */
              [] { return getCascadeInches(); },
              [](float out) { cascade.move(out); });
     cascade.set_brake_mode(pros::MotorBrake::hold);
@@ -240,25 +248,25 @@ void tuneCascadePID(float targetInches, float maxPower) {
     autonRunning = wasRunning;
 }
 
-// Turning in place. Rocks back and forth around targetDeg from a 0 start heading.
-// Result goes in angular_controller (src/main.cpp).
+/* Tunes turning in place. The robot rocks back and forth around targetDeg, starting from a
+   heading of 0. Put the results in angular_controller in src/main.cpp. */
 void tuneAngularPID(float targetDeg, float maxPower) {
     chassis.setPose(0, 0, 0);
-    runTuner("Angular", targetDeg, maxPower, 10, 20000, 0.5f, 1.0f, // moved = 0.5 deg, hysteresis = 1 deg
+    runTuner("Angular", targetDeg, maxPower, 10, 20000, 0.5f, 1.0f, /* counts as moved after 0.5 deg, dead zone 1 deg */
              [] { return chassis.getPose().theta; },
              [](float out) {
-                 left_motors.move(out); // positive = clockwise = heading goes up
+                 left_motors.move(out); /* positive power turns clockwise, so the heading goes up */
                  right_motors.move(-out);
              });
     left_motors.brake();
     right_motors.brake();
 }
 
-// Driving straight. Drives back and forth around targetInches ahead of where it
-// starts, so leave room in front and behind. Result goes in lateral_controller.
+/* Tunes driving straight. The robot drives back and forth around a spot targetInches ahead of
+   where it starts, so leave room in front and behind. Put the results in lateral_controller. */
 void tuneLateralPID(float targetInches, float maxPower) {
     chassis.setPose(0, 0, 0);
-    runTuner("Lateral", targetInches, maxPower, 10, 20000, 0.1f, 0.25f, // moved = 0.1 in, hysteresis = 0.25 in
+    runTuner("Lateral", targetInches, maxPower, 10, 20000, 0.1f, 0.25f, /* counts as moved after 0.1 in, dead zone 0.25 in */
              [] { return chassis.getPose().y; },
              [](float out) {
                  left_motors.move(out);
@@ -268,24 +276,19 @@ void tuneLateralPID(float targetInches, float maxPower) {
     right_motors.brake();
 }
 
-// ------------------------------------------------- step-response tuner (hand-tune style)
-//
-// Does what you do by hand: runs real chassis.turnToHeading() turns (90 and 180, both ways),
-// watches how each one lands, changes kP or kD a bit, and keeps the change only if the turns
-// got better. Starts from the gains in angular_controller, so it refines your current tune.
-//
-// Each turn is scored (lower is better):
-//     settle time (ms until it stays within 1 deg)
-//   + 40  per degree of overshoot
-//   + 150 per degree it's still off at the end
-//   + 30  per direction reversal (wobble / chatter)
-// kI and the windup range are left as they are in angular_controller.
+/* ---------- the turn tuner (works like tuning by hand) ----------
+   Does what you would do by hand: makes real turns (90 and 180 degrees, both ways), watches how
+   each one finishes, changes kP or kD a little, and keeps the change only if the turns got better.
+   It starts from the numbers already in angular_controller, so it improves your current tune.
+   kI and windup are left as they are. */
 
 namespace {
 
 constexpr float SETTLE_TOL_DEG = 1.0f;
 
-// LemLib's PID gains are const, so swap the whole controller. Only call with no motion running.
+/* Puts new kP and kD numbers into the robot's turning controller. LemLib doesn't allow changing
+   them directly, so this replaces the whole turning controller with a new one.
+   Only use it while the robot isn't moving (it stops any motion first). */
 void installAngularGains(float kP, float kD) {
     chassis.cancelMotion();
     pros::delay(30);
@@ -293,14 +296,22 @@ void installAngularGains(float kP, float kD) {
     new (&chassis.angularPID) lemlib::PID(kP, angular_controller.kI, kD, angular_controller.windupRange, true);
 }
 
-// Runs one turn and returns its score, or -1 if B was pressed.
+/* Makes one turn to targetDeg and gives it a score. Lower is better. The score adds up:
+     how long it took to settle within 1 degree (in ms)
+     + 40 for each degree it went past the target
+     + 150 for each degree it is still off at the end
+     + 30 each time it changed direction (wobbling back and forth)
+   It stops watching early once the robot has stayed within 1 degree for 300 ms.
+   A 180 degree turn could go either way, so it follows whichever way the robot chose.
+   Small jitters under 0.15 degrees are not counted as a change of direction.
+   Gives back -1 if B was pressed. */
 float scoreTurn(float targetDeg, int windowMs) {
     constexpr int MAX_SAMPLES = 300;
-    static float err[MAX_SAMPLES]; // + = short of the target, - = past it
+    static float err[MAX_SAMPLES]; /* how far off the target: positive = not there yet, negative = went past */
 
     const float start = chassis.getPose().theta;
-    float needed = std::remainder(targetDeg - start, 360.0f); // signed degrees to travel
-    chassis.turnToHeading(targetDeg, windowMs);               // async: returns right away
+    float needed = std::remainder(targetDeg - start, 360.0f);
+    chassis.turnToHeading(targetDeg, windowMs);               /* the turn runs in the background, so this line doesn't wait */
 
     int n = 0, calm = 0;
     uint32_t wake = pros::millis();
@@ -310,24 +321,22 @@ float scoreTurn(float targetDeg, int windowMs) {
             return -1;
         }
         float moved = chassis.getPose().theta - start;
-        // a 180 can go either way round; follow whichever way LemLib picked
         if (std::fabs(needed) > 170 && std::fabs(moved) > 5 && moved * needed < 0)
             needed -= std::copysign(360.0f, needed);
         err[n] = (needed - moved) * (needed < 0 ? -1.0f : 1.0f);
         calm = std::fabs(err[n]) < SETTLE_TOL_DEG ? calm + 1 : 0;
         n++;
-        if (calm >= 30) break; // inside tolerance for 300 ms: done, don't wait out the window
+        if (calm >= 30) break;
         pros::Task::delay_until(&wake, LOOP_MS);
     }
     chassis.cancelMotion();
 
     float overshoot = 0;
-    int lastOutside = -1, reversals = 0, moving = 0; // moving: +1 toward target, -1 away
+    int lastOutside = -1, reversals = 0, moving = 0; /* moving: 1 = heading toward the target, -1 = heading away */
     float extreme = err[0];
     for (int k = 0; k < n; k++) {
         if (-err[k] > overshoot) overshoot = -err[k];
         if (std::fabs(err[k]) > SETTLE_TOL_DEG) lastOutside = k;
-        // direction of travel with 0.15 deg of hysteresis so sensor noise isn't counted
         if (moving >= 0 && err[k] < extreme - (moving == 0 ? 0.15f : 0.0f)) {
             moving = 1;
             extreme = err[k];
@@ -353,7 +362,8 @@ float scoreTurn(float targetDeg, int windowMs) {
     return settleMs + 40.0f * overshoot + 150.0f * finalErr + 30.0f * reversals;
 }
 
-// Score for one set of gains: 90 and 180 degree turns, both directions. -1 if aborted.
+/* Tries one set of kP and kD numbers. Turns to 90, back to 0, to 180, and back to 0, and adds
+   up the scores of all four turns. Lower is better. Gives back -1 if B was pressed. */
 float scoreAngularGains(float kP, float kD) {
     installAngularGains(kP, kD);
     const float targets[] = {90, 0, 180, 0};
@@ -368,10 +378,15 @@ float scoreAngularGains(float kP, float kD) {
     return total;
 }
 
-} // namespace
+} /* namespace */
 
-// Needs room to spin in place. Takes about 5 s per try, so ~2 minutes at the default.
-// Press B to stop early; it keeps the best gains found so far.
+/* Automatically tunes turning by trying many kP and kD numbers and keeping the best.
+   Changes one number at a time, a bit up or a bit down. If the turns get clearly better
+   (at least 2%), it keeps the change and takes bigger steps. If not, it goes back and takes
+   smaller steps. It stops when the steps get tiny or it runs out of tries.
+   Needs room to spin in place. Each try takes about 5 seconds (about 2 minutes total by default).
+   Press B to stop early. It keeps the best numbers found so far for the rest of this run and
+   shows them on the screen so you can copy them into main.cpp. */
 void autoTuneAngular(int maxTries) {
     chassis.setPose(0, 0, 0);
     float p[2] = {angular_controller.kP, angular_controller.kD};
@@ -379,6 +394,7 @@ void autoTuneAngular(int maxTries) {
     int tries = 0;
     bool stopped = false;
 
+    /* Tries one pair of numbers, shows it on the screen, and gives back its score. */
     auto attempt = [&](float kP, float kD) {
         screenPrint(5, "Angular tune %d/%d  B=stop", tries + 1, maxTries);
         screenPrint(6, "trying kP %.3f kD %.2f", kP, kD);
@@ -390,7 +406,6 @@ void autoTuneAngular(int maxTries) {
     };
 
     float best = attempt(p[0], p[1]);
-    // nudge one gain at a time; keep a change only if it's a clear (2%+) improvement
     while (!stopped && tries < maxTries && (step[0] > p[0] * 0.04f || step[1] > p[1] * 0.04f)) {
         for (int i = 0; i < 2 && !stopped && tries < maxTries; i++) {
             float old = p[i];
@@ -416,7 +431,7 @@ void autoTuneAngular(int maxTries) {
         }
     }
 
-    installAngularGains(p[0], p[1]); // leave the best gains live for the rest of this run
+    installAngularGains(p[0], p[1]);
     left_motors.brake();
     right_motors.brake();
     screenPrint(5, "Angular %s after %d tries", stopped ? "stopped" : "tuned", tries);

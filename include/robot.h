@@ -1,15 +1,11 @@
-/**
- * \file robot.h
- *
- * Shared handles for every device and subsystem on the robot, plus the entry
- * point into the autonomous routes.
- *
- * The objects themselves are DEFINED once in src/main.cpp. This header only
- * declares them so other translation units (src/autons.cpp, etc.) can use them.
- *
- * Routes live in src/autons.cpp and are selected inside runAuton(), so adding
- * a new one never requires touching this header.
- */
+/* robot.h
+
+   A shared list of every motor, sensor and part on the robot, so any file can use them.
+   The parts themselves are set up once in src/main.cpp. This file just tells the other
+   files (like src/autons.cpp) that they exist.
+
+   The autonomous routes live in src/autons.cpp and are picked inside runAuton(), so adding
+   a new route never means changing this file. */
 
 #pragma once
 
@@ -39,55 +35,64 @@ extern pros::Distance frontSensor;
 extern pros::Distance leftSensor;
 extern pros::Distance rightSensor;
 extern pros::Distance clawSensor;
-/// The pros::Distance for a sensor name in include/localization/robot_config.hpp, or nullptr.
+/* Looks up a distance sensor by its name ("front", "left", "right") from the list in main.cpp.
+   Gives back nothing if no sensor has that name. */
 pros::Distance* distanceSensorFor(const char* name);
 
 
-// The V5 IMU under-reads turns slightly, and by a different amount each way.
-// This scales its rotation so LemLib's odom (which reads the IMU through a
-// pros::Imu*) gets true degrees. Each change in rotation is scaled by its own
-// direction and added to a running total. Measured with spinTest() at full
-// speed: 10 turns left read ~3588, right ~3581 instead of 3600.
+/* The turning sensor (IMU), with a fix for a small error it has.
+   Our turning sensor reports slightly less turning than really happened, and the amount is
+   different for left turns and right turns. This wrapper stretches each bit of turning by the
+   right amount for its direction and keeps a running total, so the odometry gets true degrees.
+   Measured with spinTest() at full speed: 10 turns left read about 3588 degrees and 10 turns
+   right read about 3581, instead of 3600. */
 class ScaledImu : public pros::Imu {
   public:
+    /* Sets up the turning sensor on a port, with the stretch amounts for left and right turns. */
     ScaledImu(std::uint8_t port, double leftScale, double rightScale)
         : pros::Imu(port), leftScale(leftScale), rightScale(rightScale) {}
+    /* Gives back the total amount the robot has turned, in degrees, with the left/right fix applied.
+       Turning right (clockwise) counts up. If the sensor is still starting up or has an error,
+       it passes that bad reading straight through. */
     double get_rotation() const override {
         double raw = pros::Imu::get_rotation();
-        if (!std::isfinite(raw)) return raw; // still calibrating / error
+        if (!std::isfinite(raw)) return raw;
         std::lock_guard<pros::Mutex> lock(mutex);
         double delta = raw - lastRaw;
-        // positive = clockwise = right turn
         scaled += delta * (delta > 0 ? rightScale : leftScale);
         lastRaw = raw;
         return scaled;
     }
+    /* Gives back which way the robot is facing, from 0 up to 360 degrees (with the fix applied). */
     double get_heading() const override {
         double heading = std::fmod(get_rotation(), 360.0);
         return heading < 0 ? heading + 360.0 : heading;
     }
-    // these jump the raw rotation, so the running total has to follow
+    /* Restarts the turning sensor. The sensor's reading jumps back to zero, so our running total
+       starts over at zero too. */
     std::int32_t reset(bool blocking = false) const override {
         std::int32_t result = pros::Imu::reset(blocking);
         zero();
         return result;
     }
+    /* Sets the current turn amount to zero. Our running total starts over at zero too. */
     std::int32_t tare_rotation() const override {
         std::int32_t result = pros::Imu::tare_rotation();
         zero();
         return result;
     }
   private:
+    /* Clears the running total back to zero. */
     void zero() const {
         std::lock_guard<pros::Mutex> lock(mutex);
         lastRaw = 0;
         scaled = 0;
     }
-    double leftScale;
-    double rightScale;
+    double leftScale;  /* stretch amount for left turns */
+    double rightScale; /* stretch amount for right turns */
     mutable pros::Mutex mutex;
-    mutable double lastRaw = 0;
-    mutable double scaled = 0;
+    mutable double lastRaw = 0; /* the sensor's last reading, before the fix */
+    mutable double scaled = 0;  /* the running total, after the fix */
 };
 extern ScaledImu imu;
 extern pros::Rotation vertical_rotation_sensor;
@@ -105,42 +110,45 @@ extern pros::MotorGroup cascade;
 extern pros::Rotation cascade_sensor;
 extern lemlib::PID cascade_pid;
 //void moveCascadeTo(double target);
-/// Moves the cascade to `target` inches. By default it runs in its own task and returns right away,
-/// so drive motions can run at the same time. Pass async = false to block until it's done.
-/// A newer cascade command (another moveCascadeTo, openClaw, homing) cancels an older one.
+/* Moves the cascade (lift) to a height in inches. Normally it runs in the background so the
+   robot can drive at the same time. A newer lift command cancels an older one. */
 void moveCascadeTo(double target, int timeoutMs = 2000, bool async = true);
-/// Blocks until every moveCascadeTo() still running has finished (reached target or timed out).
+/* Waits until every lift move still going has finished (reached its height or ran out of time). */
 void waitForCascade();
-/// Stops any moveCascadeTo() still running (like a background lift). Call before driving the cascade by hand.
+/* Stops any lift move still going. Use it before moving the lift by hand. */
 void stopCascadeMove();
-/// Keeping the cascade down against the rubber bands: below this height the cascade is pushed down
-/// gently instead of held, so the bands can't pop it up. Above it, it holds as before.
+/* Below this height (inches), the lift is gently pushed down instead of held, so the rubber
+   bands can't pop it back up. Above it, the lift just holds still. */
 constexpr float CASCADE_HOLD_DOWN_ZONE_IN = 1.f;
-/// Power (out of 127) for that push. Raise it if the bands still lift it, lower it if the motors get hot.
+/* How hard that gentle push is (out of 127). Raise it if the bands still lift it up,
+   lower it if the motors get hot. */
 constexpr int CASCADE_HOLD_DOWN_POWER = 15;
-/// Stops the cascade: pushes it down at the bottom (see above), holds it anywhere else.
+/* Stops the lift: gently pushes it down near the bottom, holds it still anywhere else. */
 void cascadeIdle();
-/// How far (inches) the cascade lifts after grabbing. Used by L1Button() and closeClaw().
+/* How high (inches) the lift goes up after the claw grabs something. */
 constexpr double GRAB_LIFT_IN = 2;
 
 constexpr float HS_AXLE_DIAMETER = 0.8f; 
-constexpr float CASCADE_TRAVEL_SCALE = 2.906f; // was 2.355; x1.234 from measured heights (7.8->9, 15.13->19.5, 18.57->22.5)
+/* Was 2.355. Multiplied by 1.234 after measuring real heights (7.8 -> 9, 15.13 -> 19.5, 18.57 -> 22.5). */
+constexpr float CASCADE_TRAVEL_SCALE = 2.906f;
+/* How many inches the lift moves for each degree its sensor turns. */
 constexpr float INCHES_PER_DEGREE = (HS_AXLE_DIAMETER * 3.14159f) / 360.0f * CASCADE_TRAVEL_SCALE;
-/// Height (inches) getCascadeInches() reads at the hard stop after homeCascade(). 0 = the hard stop
-/// is the bottom, like the old zero was. Change it only if 0 should be somewhere else.
+/* The height (inches) the lift reads when it's sitting on its bottom stop. 0 means the bottom
+   stop is the bottom. Only change it if 0 should be somewhere else. */
 constexpr float CASCADE_HARDSTOP_IN = 0.0f;
-/// Drives the cascade down until it stalls on the hard stop, then zeroes the sensor there, because
-/// the rubber bands make the power-on position different every time. Blocks until done.
-/// Does nothing if it's already been homed this power cycle.
+/* Drives the lift down until it hits its bottom stop, then calls that spot zero. This is needed
+   because the rubber bands make the lift's starting spot different every time the robot turns on.
+   Waits until done. Does nothing if it has already been done since the robot turned on. */
 void homeCascade(int timeoutMs = 1500);
-/// Same, but in the background so the drive can start right away. moveCascadeTo() and openClaw()
-/// wait for it to finish before they move the cascade. Does nothing if already homed or homing.
+/* Same as homeCascade(), but in the background so the robot can start driving right away.
+   Lift moves wait for it to finish first. */
 void homeCascadeAsync(int timeoutMs = 1500);
-/// True once homeCascade() has zeroed the sensor this power cycle.
+/* True once the lift has found its bottom and been zeroed since the robot turned on. */
 extern bool cascadeHomed;
 
+/* Gives back how high the lift is, in inches. */
 float getCascadeInches();
-/// Power for driving the cascade down (main.cpp). Used by L1Button() and openClaw().
+/* Gives back how much power to use when driving the lift down. */
 float cascadeDownSpeed();
 
 extern pros::adi::DigitalOut claw;
@@ -149,139 +157,151 @@ extern pros::adi::DigitalOut toucher;
 extern pros::adi::DigitalOut wedge;
 
 
-// Toggle intake: motor + optical sensor that sorts by alliance color (isRed).
+/* The toggle: a motor plus a color sensor that turns game pieces until our alliance color faces out. */
 extern pros::Motor toggleMotor;
 extern pros::Optical toggleSensor;
-/// Starts the always-on toggle task (called from initialize()). While autoToggleEnabled is true it
-/// spins toggleMotor at a fixed speed until OUR color is seen, then stops and holds. Gives up on an
-/// object after 5 s. Nothing in front = off.
+/* Starts the automatic color sorter in the background (when the robot turns on). */
 void startAutoToggle();
-/// Set false before driving toggleMotor yourself (driver button, auton), true to hand it back.
+/* True = the automatic sorter controls the toggle motor. Set it to false before running the
+   toggle motor yourself, and back to true to hand it back. */
 extern bool autoToggleEnabled;
-/// True when something is in front of toggleSensor and it is showing our alliance color (isRed).
+/* True when something is in front of the toggle's color sensor and it shows our alliance color. */
 bool toggleSeesOurs();
-/// Speed (rpm) the toggle spins at while looking for our color.
+/* How fast (rpm) the toggle spins while looking for our color. */
 int toggleSearchRpm();
-/// Degrees the toggle coasted after seeing our color (overshoot) - debug readout.
+/* How far (degrees) the toggle kept rolling after it saw our color. Shown on screen for testing. */
 extern double toggleLastTravel;
 
 
-// ---------------------------------------------------------------- controller
+/* The driver's controller. */
 extern pros::Controller controller;
 
-// ------------------------------------- autonomous (autons.cpp, auton_selector.cpp)
-/// Runs the route picked with autonSelector(). Routes are in src/autons.cpp; the
-/// selector and route list (autons[]) are in src/auton_selector.cpp.
+/* ------------- autonomous (autons.cpp, auton_selector.cpp) ------------- */
+/* Runs the autonomous route that was picked. */
 void runAuton();
-/// True while runAuton() is running. The driver button task in initialize() waits on it.
+/* True while an autonomous route is running. */
 extern bool autonRunning;
-/// Controller auton picker: Left/Right to choose, X to lock in. initialize() waits on it,
-/// except on a competition switch/field, where it returns right away.
+/* Lets the driver pick the autonomous route on the controller before a match. */
 void autonSelector();
+/* True while the driver is still picking a route. */
 extern bool pickingAuton;
-/// Alliance color: true = red, false = blue. Defined in auton_selector.cpp and set by the
-/// selector (brain center button / controller Up). Read it anywhere for color sensor logic.
+/* Our alliance color: true = red, false = blue. Used by the color sorter. */
 extern bool isRed;
-/// Flips isRed (does nothing once the auton is locked in).
+/* Switches between red and blue alliance. */
 void toggleAlliance();
-/// Brain left/right buttons step through the autons. Call after pros::lcd::initialize().
+/* Hooks up the brain's screen buttons so they can pick the route too. */
 void registerBrainAutonSelector();
-/// Controller Left/Right picker for competition_initialize(); runs until PROS ends it.
+/* Route picker that runs while the robot waits on the field before the match. */
 void competitionAutonSelector();
-/// For autonomous(): runs the selected route. The route sets its own start pose.
+/* Runs the picked route at the start of the match. */
 void runSelectedAuton();
 
-// Tuning routines, callable from opcontrol() for testing.
+/* Test and tuning routines. Turn them on from opcontrol() when testing. */
+/* Drives forward full speed until the front sensor is close to a wall, showing distance each 0.1 s. */
 void darwin_test();
+/* Drives forward for half a second, then lets the robot coast to see how fast it slows down. */
 void frictiontest();
+/* Runs the left drive motors at a power you set with Up/Down while R2 is held. */
 void torquetest();
+/* Turns the robot to 90, 180, 270 and back to 0 degrees, to check the turning settings. */
 void tuningPID();
+/* Turning-sensor accuracy test: spin the robot by hand and compare the reading to real turns. */
 void spinTest();
+/* A spot for trying out new code. Shows up as "Testing" in the route list. */
 void testing();
-/// Distance sensor offset tuner (src/lib/offset_tuner.cpp). Blocks until B. Put the robot's center
-/// exactly at (x, y) facing heading (degrees, 0 = +Y, clockwise), square to the walls; it calculates
-/// the offset each sensor needs to read exactly that. Pick a pose with the sensors close to walls.
+/* Tool for finding exactly where each distance sensor sits on the robot. Put the robot's center
+   exactly at (x, y), facing heading (degrees, 0 = straight up the field, turning right counts up),
+   square to the walls, with the sensors close to walls. Press B to stop. */
 void offsetTuner(double x, double y, double heading);
-/// Distance sensor noise test (src/lib/sensor_noise_test.cpp). Blocks until B. Park the robot facing
-/// walls, press A to measure; shows each sensor's average and spread (sigma) for Tuning.
+/* Tool for measuring how much each distance sensor's readings jump around. Park the robot facing
+   walls and press A to measure. Press B to stop. */
 void sensorNoiseTest();
-/// True while offsetTuner() or sensorNoiseTest() runs, so the controller pose line stays out of the way.
+/* True while one of the tools above is using the screen and controller. */
 extern bool tuningToolActive;
 
-// PID auto tuners, Astrom-Hagglund relay method (src/lib/pid_autotuner.cpp). Blocking; call from
-// opcontrol() before its loop. B aborts. Brain lines 5-7 and the PROS terminal show kP, kI, kD
-// and windup. All three tuners work the same way.
-// maxPower is the relay output (out of 127); lower it if it says RERUN or the wheels slip.
+/* Automatic tuners (PID) that find good settings for the lift, turning and driving.
+   They wait until done. Press B to stop. maxPower is how hard they push (out of 127);
+   lower it if the tuner says RERUN or the wheels slip. */
+/* Finds good lift settings. */
 void tuneCascadePID(float targetInches = 4, float maxPower = 80);
+/* Finds good turning settings. */
 void tuneAngularPID(float targetDeg = 90, float maxPower = 60);
+/* Finds good driving-straight settings. */
 void tuneLateralPID(float targetInches = 24, float maxPower = 60);
-/// Hand-tune-style angular tuner: runs real 90/180 turns, nudges kP/kD from the values in
-/// angular_controller, keeps what lands better. ~5 s per try. B stops and keeps the best so far.
+/* Tunes turning by trying real turns and keeping whichever settings did best. */
 void autoTuneAngular(int maxTries = 24);
-/// Brain screen layout (8 lines). Only the screen task in initialize() touches pros::lcd;
-/// everyone else calls screenPrint() with one of these lines.
-///   0  pose (x, y, heading)                screen task
-///   1  front sensor + cascade height       screen task
-///   2  color sort: alliance, hue, prox     screen task
-///   3  auton selection                     auton_selector.cpp
-///   4  localization status                 UKF / pose fusion / wall printer
-///   5-7 tools and tuners                   pid_autotuner, offset_tuner, noise test, autons tests
-/// Controller (3 lines, ~15 chars): while picking the auton the selector owns line 2. After that
-/// the screen task shows the sort color on line 0 and the pose on line 2. Tuning tools that set
-/// tuningToolActive get all three lines.
+/* Brain screen layout (8 lines):
+     0    where the robot is (x, y, facing)
+     1    front distance sensor and lift height
+     2    color sorter: alliance, color seen, how close
+     3    picked auton
+     4    position tracker status
+     5-7  tools and tuners
+   Only one part of the code draws the screen. Everything else sends text with screenPrint(). */
 constexpr int SCREEN_AUTON = 3;
 constexpr int SCREEN_LOCALIZATION = 4;
-constexpr int SCREEN_TOOL = 5; // tools use SCREEN_TOOL, SCREEN_TOOL + 1, SCREEN_TOOL + 2
-/// Thread-safe brain screen print for lines 3-7 (the screen task draws it).
-/// Use this instead of pros::lcd::print anywhere outside the screen task.
+constexpr int SCREEN_TOOL = 5; /* tools use lines 5, 6 and 7 */
+/* Puts a line of text on the brain screen (lines 3-7). Use this instead of writing to the screen directly. */
 void screenPrint(int line, const char* fmt, ...);
 
-// Read by the screen task in main.cpp to show the spin test readout.
+/* Spin test readings, shown on the screen while spinTest() runs. */
 extern bool spinTestActive;
 extern double spinTestRotation;
 extern double spinTestPeakRate;
 
 
 
+/* Runs the toggle by hand while the driver holds a button. */
 void manualToggle();
 
 
 
+/* Test that turns the robot to a few headings, to check the turning settings. */
 void rotationChassisPID();
+/* Test that drives the robot forward and back, to check the driving settings. */
 void linearChassisPID();
 
-/// Wall reset from the distance sensors (src/lib/distance_reset.cpp). Uses the current odom pose to
-/// pick which wall each sensor faces, then sets x and/or y from the readings, even if they disagree
-/// with odom. Heading is left alone. Averages `samples` readings (~35 ms each), so it blocks briefly.
-/// Returns true if any axis was corrected.
-/// `heading` (degrees, 0 = +Y, clockwise) sets the heading first, e.g. distanceReset(180) at the
-/// start of opcontrol. Leave it out (NAN) to keep the current heading.
-/// `skipSensor` ignores one sensor for this reset, e.g. distanceReset(NAN, true, true, 5, &leftSensor).
+/* Uses the distance sensors to measure how far the robot is from the walls, and fixes the
+   robot's position to match. Can also set which way it's facing first. */
 bool distanceReset(double heading = NAN, bool resetX = true, bool resetY = true, int samples = 5,
                    const pros::Distance* skipSensor = nullptr);
-/// Starts a task that keeps printing the distance-sensor x/y on brain line 7 (doesn't move odom).
+/* Keeps showing the position the distance sensors measure, without changing anything. */
 void startWallEstimatePrinter();
-/// Starts a task that blends the distance sensors into LemLib's odom with a per-axis Kalman gain.
-/// Odom stays the default; the gain grows the farther the robot drives without a wall fix.
-/// Prints the gains and odom sigma on brain line 7, so don't also run startWallEstimatePrinter().
+/* Older position fixer: slowly blends distance sensor readings into the robot's position in the background. */
 void startPoseFusion();
-/// Set false to pause the blending (odom uncertainty still grows while paused).
+/* Set to false to pause the older position fixer. */
 extern bool poseFusionEnabled;
 
-/// Localization: true = the UKF (src/lib/localization/ukf_task.cpp), false = startPoseFusion() above.
+/* true = use the position tracker (UKF), false = use the older position fixer above. */
 inline constexpr bool USE_UKF = true;
-/// Starts the UKF task: tracking wheels + IMU + distance sensors -> chassis.setPose() every 10 ms.
-/// A chassis.setPose() from anywhere else (auton start pose, distanceReset()) restarts the filter there.
-/// Prints its uncertainty on brain line 7 and logs to /usd/ukf_log.csv if an SD card is in.
-/// Robot geometry and tuning: include/localization/robot_config.hpp.
+/* Starts the position tracker in the background. It combines the tracking wheels, turning
+   sensor and distance sensors to figure out where the robot is. */
 void startUkf();
-/// Set false to pause the UKF; LemLib's odometry runs alone and the UKF picks up from there.
+/* Set to false to pause the position tracker. */
 extern bool ukfEnabled;
+/* Writes a short label into the position tracker's log, to find that moment later. */
+void ukfMark(const char* label);
+/* Starts saving the position tracker's log in the brain's memory (for when there's no SD card),
+   up to about 3 minutes. To get it off the robot: plug a USB cable into the BRAIN (the controller's
+   wireless link is far too slow), run `pros terminal > run.txt`, then call ukfDumpRecording(),
+   then run `tools/ukf_tool replay run.txt` (or fit). */
+void ukfRecordStart();
+/* Stops saving the log. */
+void ukfRecordStop();
+/* Stops saving and prints the saved log to the computer. */
+void ukfDumpRecording();
+/* Test drive (about 50 seconds) that collects data for fine-tuning the position tracker.
+   Set the robot square to a wall with the FRONT sensor 6-10 inches from it and 30 inches of
+   open space behind it. Then use tools/ukf_tool fit on the log. */
+void ukfCalibration();
 
+/* Closes the claw and lifts. (Not built anywhere right now.) */
 void closeClaw(int timeoutMs, double cascadeLift, int liftDelayMs);
+/* Lowers the lift, opens the claw to let go, then sends the lift back to the bottom. */
 void openClaw(int lowerMs, bool async);
 
 
+/* The autonomous routes (in autons.cpp). */
 void NearSideAutonOneStack();
 void SkillsAuton();
 void FarSideAutonAWP();

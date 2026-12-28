@@ -12,22 +12,24 @@
 #include "pros/motors.h"
 #include "pros/optical.h"
 #include "robot.h"
+#include "localization/robot_config.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+/* Sets up the L1 claw button (written further down in this file). */
 void L1Button();
 pros::MotorGroup right_motors({-11, 12, 13}, pros::MotorGearset::blue);
 pros::MotorGroup left_motors({-20, -19, 18}, pros::MotorGearset::blue); 
-// drivetrain settings
-lemlib::Drivetrain drivetrain(&left_motors, // left motor group
-                              &right_motors, // right motor group
-                              8.7, // 10 inch track width
-                              lemlib::Omniwheel::NEW_275, // using new 4" omnis
-                              450, // drivetrain rpm is 360
-                              2 // horizontal drift is 2 (for now)
+/* The drive base: which motors, how far apart the wheels are, wheel size and speed. */
+lemlib::Drivetrain drivetrain(&left_motors, /* left side motors */
+                              &right_motors, /* right side motors */
+                              8.7, /* distance between the left and right wheels, in inches */
+                              lemlib::Omniwheel::NEW_275, /* 2.75 inch omni wheels */
+                              450, /* drive wheel speed, in rpm */
+                              2 /* how much the robot can slide sideways (2 for now) */
 );
 
 // pros::Distance backSensor(20);
@@ -35,41 +37,97 @@ pros::Distance frontSensor(6);
 pros::Distance leftSensor(7);
 pros::Distance rightSensor(1);
 
-// Which device goes with each sensor name in include/localization/robot_config.hpp (positions live
-// there). Used by the UKF, distanceReset() and offsetTuner(). Add a line when you add a sensor.
-pros::Distance* distanceSensorFor(const char* name) {
-    if (std::strcmp(name, "front") == 0) return &frontSensor;
-    if (std::strcmp(name, "right") == 0) return &rightSensor;
-    if (std::strcmp(name, "left") == 0) return &leftSensor;
-    return nullptr;
-}
 
-ScaledImu imu(4, 1.00375, 1.00436); // left, right scales from spinTest(); 90% Half speed 10% Full speed
+/* Turning sensor on port 4. The two numbers fix its small left-turn and right-turn errors
+   (measured with spinTest(), about 90% at half speed and 10% at full speed). */
+ScaledImu imu(4, 1.00375, 1.00436);
 pros::Rotation vertical_rotation_sensor(-10);
 pros::Rotation horizontal_rotation_sensor(-9);
-
-// Measured: the wheels read 102 in over a 96 in push with NEW_2 (2.125), so 2.125 * 96/102 = 2.0.
-// To re-measure: push a known distance, new diameter = this one * actual / read.
+/* Size of the tracking wheels, in inches. When we pushed the robot 96 inches, the wheels
+   (set to 2.125) said 102 inches, so 2.125 x 96 / 102 = 2.0.
+   To measure again: push the robot a known distance, then new size = this size x real distance / what it read. */
 constexpr float TRACKING_WHEEL_DIAMETER = 2.0f;
 // lemlib::TrackingWheel ohh(&vertical_rotation_sensor, lemlib::Omniwheel::NEW_2); //////////    check this later
 
+/* The tracking wheels. The last number is how far each wheel sits from the robot's center, in inches. */
 lemlib::TrackingWheel vertical_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
 lemlib::TrackingWheel horizontal_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 
 // lemlib::TrackingWheel horizontal_tracking_wheel(&vertical_rotation_sensor, TRACKING_WHEEL_DIAMETER, -1.55);
 // lemlib::TrackingWheel vertical_tracking_wheel(&horizontal_rotation_sensor, TRACKING_WHEEL_DIAMETER, -6.75);
 
-pros::MotorGroup cascade ({16, -15}, pros::v5::MotorGears::blue);//2 11w
+/* =====================================================================================================
+   ROBOT MEASUREMENTS FOR POSITION TRACKING. Every hardware number that the position tracker,
+   distanceReset(), offsetTuner() and sensorNoiseTest() use lives here, and only here.
+   Update this when the robot is rebuilt. (The tracker's tuning settings, which aren't about
+   hardware, are in include/localization/robot_config.hpp.)
+
+   Sensor spots are measured in inches from the robot's center to the front face of the sensor:
+   + right means to the right of center, + forward means toward the front.
+   Angle is which way the sensor points, in degrees turning right from the robot's front
+   (front 0, right 90, back 180, left 270).
+   maxRange is the farthest reading we trust. All are set to 36 inches: past that, test runs
+   showed the sensors seeing goals and game pieces instead of the wall. If you ever raise them,
+   the right sensor is fine up to 69 inches and the left one is bad past about 50 inches. */
+/* One distance sensor and its measurements on the robot. */
+struct DistanceSensorEntry {
+    pros::Distance* device;
+    loc::DistanceSensorConfig cfg; /* name, right, forward, angle, maxRange */
+};
+/* The list of distance sensors used for position tracking. */
+static const DistanceSensorEntry DISTANCE_SENSORS[] = {
+    /*  device         name     right        forward       angle  maxRange */
+    {&frontSensor, {"front",  -3.75,        0.4 + 1.25,     0,    36}},
+    {&rightSensor, {"right",   3.55,       -0.5,           90,    36}},
+    {&leftSensor,  {"left",   -3.15 - 0.46, -0.5,          270,    36}},
+};
+
+/* Gathers up all the robot's measurements for the position tracker:
+   - fieldHalf: half the field's width, measured inner wall to inner wall
+   - robotWidth / robotLength: the robot's outside size (width still needs re-measuring on the rebuilt robot)
+   - the distance sensors from the list above
+   - the tracking wheel spots, taken straight from the tracking wheels set up above
+   - timing: sensorLatencyMs is how late a distance reading shows up after it was measured;
+     imuLeadMs is how far the turning sensor runs ahead of the tracking wheels (+ = ahead);
+     loopMs is how often the tracker updates. Find the first two with ukfCalibration() and
+     tools/ukf_tool fit (see src/lib/ukf_calibration.cpp). */
+loc::RobotConfig loc::robotConfig() {
+    loc::RobotConfig c;
+    c.fieldHalf = 140.5 / 2;
+    c.robotWidth = 11.5;     /* TODO measure the rebuilt robot */
+    c.robotLength = 15.25;
+    for (const DistanceSensorEntry& e : DISTANCE_SENSORS) c.sensors.push_back(e.cfg);
+    c.odom.verticalWheelRight = vertical_tracking_wheel.getOffset();
+    c.odom.horizontalWheelForward = horizontal_tracking_wheel.getOffset();
+    c.sensorLatencyMs = 25;
+    c.imuLeadMs = 0;
+    c.loopMs = 10;
+    return c;
+}
+
+/* Finds a distance sensor by its name ("front", "left", "right") in the list above.
+   Gives back nothing if no sensor has that name. */
+pros::Distance* distanceSensorFor(const char* name) {
+    for (const DistanceSensorEntry& e : DISTANCE_SENSORS)
+        if (std::strcmp(name, e.cfg.name) == 0) return e.device;
+    return nullptr;
+}
+/* ===================================================================================================== */
+
+/* The cascade (lift): two 11-watt motors and a rotation sensor. */
+pros::MotorGroup cascade ({16, -15}, pros::v5::MotorGears::blue);
 pros::Rotation cascade_sensor(3);
-lemlib::PID cascade_pid(48.7,4,300,0); // was (48.7,4,389); divided by 1.234 when CASCADE_TRAVEL_SCALE was corrected
+/* Lift controller settings. Was (48.7, 4, 389); changed when CASCADE_TRAVEL_SCALE was corrected by 1.234. */
+lemlib::PID cascade_pid(48.7,4,300,0);
+/* Gives back how high the lift is, in inches, by turning the rotation sensor's reading into inches.
+   0 is wherever the lift sat when the robot turned on and the sensor was reset. */
 float getCascadeInches() {
-    // never homed: 0 is wherever the cascade sat when initialize() reset the sensor
     return (cascade_sensor.get_position() / 100.0f) * INCHES_PER_DEGREE + CASCADE_HARDSTOP_IN;
 }
-// moveCascadeTo() is in autons.cpp, under "Helper functions for robot mechanics"
+/* moveCascadeTo() is in autons.cpp, under "Helper functions for robot mechanics". */
 pros::Motor toggleMotor(-8,pros::v5::MotorGears::green);
 pros::Optical toggleSensor(2);
-bool clawBool = false; // false = open, true = closed
+bool clawBool = false; /* false = claw open, true = claw closed */
 pros::adi::DigitalOut claw(4, clawBool);
 pros::Distance clawSensor(17);
 
@@ -83,22 +141,24 @@ bool toucherRightBool = false;
 
 
 
-lemlib::OdomSensors sensors(&vertical_tracking_wheel, // vertical tracking wheel 1, set to null
-                            nullptr, // vertical tracking wheel 2, set to nullptr as we are using IMEs
-                            &horizontal_tracking_wheel, // horizontal tracking wheel 1
-                            nullptr, // horizontal tracking wheel 2, set to nullptr as we don't have a second one
-                            &imu // inertial sensor
+/* The sensors the robot uses to keep track of where it is: one forward-rolling tracking wheel,
+   one sideways tracking wheel, and the turning sensor. There is no second wheel of either kind. */
+lemlib::OdomSensors sensors(&vertical_tracking_wheel,
+                            nullptr,
+                            &horizontal_tracking_wheel,
+                            nullptr,
+                            &imu
 );
-// lateral PID controller
-lemlib::ControllerSettings lateral_controller(8, // proportional gain (kP)
-                                              .0, // integral gain (kI)
-                                              30, // derivative gain (kD)
-                                              0, // anti windup
-                                              1, // small error range, in inches
-                                              100, // small error range timeout, in milliseconds
-                                              3, // large error range, in inches
-                                              500, // large error range timeout, in milliseconds
-                                              0 // maximum acceleration (slew)
+/* Settings for driving straight to a spot (the controller that steers it to the target). */
+lemlib::ControllerSettings lateral_controller(8, /* how hard it pushes toward the target (kP) */
+                                              .0, /* extra push that builds up over time (kI) */
+                                              30, /* braking as it gets close, so it doesn't overshoot (kD) */
+                                              0, /* limit on that built-up push */
+                                              1, /* counts as "there" within this many inches... */
+                                              100, /* ...for this many milliseconds */
+                                              3, /* or within this many inches... */
+                                              500, /* ...for this many milliseconds */
+                                              0 /* limit on how fast it speeds up (0 = no limit) */
 );
 
 
@@ -113,54 +173,50 @@ lemlib::ControllerSettings lateral_controller(8, // proportional gain (kP)
 //                                               0 // maximum acceleration (slew)
 // );
 
-// angular PID controller
-lemlib::ControllerSettings angular_controller(2.4, // proportional gain (kP)
-                                              0, // integral gain (kI).05
-                                              17, // derivative gain (kD)24
-                                              0, // anti windup
-                                              1, // small error range, in degrees
-                                              100, // small error range timeout, in milliseconds
-                                            3, // large error range, in degrees
-                                              300, // large error range timeout, in milliseconds
-                                              0 // maximum acceleration (slew)
+/* Settings for turning to face a direction. */
+lemlib::ControllerSettings angular_controller(2.4, /* how hard it pushes toward the target (kP) */
+                                              0, /* extra push that builds up over time (kI); was .05 */
+                                              17, /* braking as it gets close, so it doesn't overshoot (kD); was 24 */
+                                              0, /* limit on that built-up push */
+                                              1, /* counts as "there" within this many degrees... */
+                                              100, /* ...for this many milliseconds */
+                                            3, /* or within this many degrees... */
+                                              300, /* ...for this many milliseconds */
+                                              0 /* limit on how fast it speeds up (0 = no limit) */
 );
 
-// input curve for throttle input during driver control
-lemlib::ExpoDriveCurve throttle_curve(3, // joystick deadband out of 127
-                                     10, // minimum output where drivetrain will move out of 127
-                                     1.025 // expo curve gain
+/* How the forward/back joystick turns into drive power during driver control.
+   (This one and the steering one below were both 1.019 before.) */
+lemlib::ExpoDriveCurve throttle_curve(3, /* ignore stick moves smaller than this (out of 127) */
+                                     10, /* smallest power that actually moves the robot (out of 127) */
+                                     1.025 /* how curved the stick response is */
 );
-//both previously 1.019
-// input curve for steer input during driver control
-lemlib::ExpoDriveCurve steer_curve(3, // joystick deadband out of 127
-                                  10, // minimum output where drivetrain will move out of 127
-                                  1.04 // expo curve gain - higher = gentler turning near the center (was 1.025)
+/* How the turning joystick turns into turning power during driver control. */
+lemlib::ExpoDriveCurve steer_curve(3, /* ignore stick moves smaller than this (out of 127) */
+                                  10, /* smallest power that actually moves the robot (out of 127) */
+                                  1.04 /* how curved it is: higher = gentler turning near the middle of the stick (was 1.025) */
 );
-lemlib::Chassis chassis(drivetrain, // drivetrain settings
-                        lateral_controller, // lateral PID settings
-                        angular_controller, // angular PID settings
-                        sensors, // odometry sensors
+/* The whole drive base, put together from all the settings above. */
+lemlib::Chassis chassis(drivetrain,
+                        lateral_controller,
+                        angular_controller,
+                        sensors,
                         &throttle_curve, 
                         &steer_curve
 );
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
 
-/**
- * A callback function for LLEMU's center button.
- *
- * When this callback is fired, it will toggle line 2 of the LCD text between
- * "I was pressed!" and nothing.
- */
-// The brain screen (LVGL) isn't thread-safe: calling pros::lcd from two tasks
-// at once corrupts it and can crash the brain (DATA ABORT in lv_obj_style.c).
-// So only the screen task in initialize() draws. Everything else calls
-// screenPrint(), which saves the text for the screen task to draw on lines 3-7.
-// Line map is in robot.h next to SCREEN_AUTON.
+/* Writing to the brain screen from two places at the same time scrambles it and can crash the
+   brain. So only the screen loop in initialize() draws on it. Everything else calls screenPrint(),
+   which saves the text for the screen loop to draw on lines 3-7. The line layout is in robot.h,
+   next to SCREEN_AUTON. */
 constexpr int FIRST_MESSAGE_LINE = SCREEN_AUTON;
 constexpr int MESSAGE_LINES = 8 - FIRST_MESSAGE_LINE;
 pros::Mutex screenMutex;
 char screenMessages[MESSAGE_LINES][48] = {};
 
+/* Saves a line of text (up to 47 letters) for the brain screen, lines 3 to 7.
+   The screen loop in initialize() draws it. Lines outside 3-7 are ignored. */
 void screenPrint(int line, const char* fmt, ...) {
     if (line < FIRST_MESSAGE_LINE || line > 7) return;
     char buf[48];
@@ -173,6 +229,8 @@ void screenPrint(int line, const char* fmt, ...) {
     screenMutex.give();
 }
 
+/* Left over from the PROS starter project: shows or hides "I was pressed!" on screen line 2.
+   Nothing uses it right now. */
 void on_center_button() {
 	static bool pressed = false;
 	pressed = !pressed;
@@ -183,41 +241,54 @@ void on_center_button() {
 	}
 }
 
-/**
- * Runs initialization code. This occurs as soon as the program is started.
- *
- * All other competition modes are blocked by initialize; it is recommended
- * to keep execution time for this mode under a few seconds.
- */
 int pressNum = 0;
-// Cleared by turnTunerAuton() so the screen task stops overwriting its readout.
+/* When false, the screen loop stops drawing so a tool can use the screen. */
 bool printingDistances = true;
 bool armNeedsDown = true;
 bool isScoring = false;
-int opticalRefreshRate = 10; // ms sensor integration time; lower = fresher color readings
+/* How long the color sensor looks for each reading, in milliseconds. Lower = fresher colors.
+   Make it lower if the toggle doesn't stop fast enough. */
+int opticalRefreshRate = 10;
+/* Runs once, as soon as the program starts. Everything else waits for it to finish.
+   - Starts the brain screen and hooks up the brain buttons for picking the auton.
+   - Starts up the drive sensors, sets the lift's current spot as zero, and makes the lift hold still.
+   - Sets up the toggle's color sensor (light on full, quick readings) and starts the automatic
+     color sorter, so we aren't touching the toggle by hand when the match starts.
+   - Starts the screen loop in the background. About every 40 ms it draws:
+       brain line 0: where the robot is (x, y, facing)
+       brain line 1: front/left/right distance sensors in inches ("---" if nothing is seen) and lift height
+       brain line 2: alliance color, sorter mode, the color and closeness the toggle sensor sees,
+                     and how far the toggle rolled after stopping
+       brain lines 3-7: text saved by screenPrint()
+     It also shows the robot's spot, facing and sort color on the controller, one line every 60 ms,
+     because the controller ignores messages sent less than about 50 ms apart. It leaves the
+     controller alone while the auton picker, a tuning tool, or a field waiting period is using it.
+     During spinTest() it shows the spin test readout instead.
+   - Starts the position tracker (or the older position fixer).
+   - Starts a background loop for driver buttons. It waits until the auton is picked and stays out
+     of the way during auton and while waiting on a field (so the arrows that pick the auton
+     don't also open the claw). Right now it has nothing else in it.
+   - Runs the auton picker, then, if not plugged into a field, runs the picked route right away. */
 void initialize() {
-    pros::lcd::initialize(); // initialize brain screen
-    registerBrainAutonSelector(); // brain left/right buttons pick the auton
-    chassis.calibrate(); // calibrate sensors
+    pros::lcd::initialize();
+    registerBrainAutonSelector();
+    chassis.calibrate();
     cascade_sensor.reset_position();
     cascade.move_velocity(0);
     cascade.set_brake_mode_all(pros::MotorBrake::hold);
 
 
-    // So we aren't touching the toggle when match starts
-    //light it up, set up refresh rate, somthing abt gestures
     toggleSensor.set_led_pwm(100);
     pros::delay(200);
-    toggleSensor.set_integration_time(opticalRefreshRate);//prob make lower if it doens't stop fast enough
+    toggleSensor.set_integration_time(opticalRefreshRate);
     toggleSensor.disable_gesture();
     toggleMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
     // pros::delay(100);
     // claw.set_value(true);
-    startAutoToggle(); // always-on color sort; set autoToggleEnabled = false to drive toggleMotor yourself
+    startAutoToggle();
 
     pros::Task screenTask([&]() {
         while (true) {
-            // print robot location to the brain screen
             if (not printingDistances) {
                 pros::delay(40);
                 continue;
@@ -241,12 +312,6 @@ void initialize() {
             double heading = std::fmod(pose.theta, 360.0);
             if (heading < 0) heading += 360.0;
 
-            // ---- controller: line 0 = x/y, line 1 = heading, line 2 = sort color.
-            // The controller drops prints sent less than ~50 ms apart (from ANY task), so send
-            // at most one print per 60 ms and rotate through the three lines (each one refreshes
-            // every ~180 ms).
-            // Skip while someone else owns the controller: the selector (picking, or disabled on
-            // a switch/field where competitionAutonSelector() runs) or a tuning tool.
             bool fieldDisabled = pros::competition::is_connected() && pros::competition::is_disabled();
             static uint32_t lastControllerPrint = 0;
             static int controllerLine = 0;
@@ -264,9 +329,8 @@ void initialize() {
                 lastControllerPrint = pros::millis();
             }
 
-            // ---- brain lines 0-2 (screen task's own)
             pros::lcd::print(0, "X %7.2f  Y %7.2f  H %6.2f", pose.x, pose.y, heading);
-            // distance sensors in inches; 9999 mm (nothing in range) shows as ---
+            /* Turns a distance sensor reading into inches as text, or "---" if it sees nothing. */
             auto inches = [](pros::Distance& s, char* buf) {
                 int mm = s.get();
                 if (mm <= 0 || mm >= 9999) std::snprintf(buf, 8, "  ---");
@@ -281,27 +345,22 @@ void initialize() {
                              autoToggleEnabled ? "auto" : "manual", toggleSensor.get_hue(),
                              (int)toggleSensor.get_proximity(), toggleLastTravel);
 
-            // ---- brain lines 3-7 (screenPrint messages)
             char messages[MESSAGE_LINES][48];
             screenMutex.take();
             std::memcpy(messages, screenMessages, sizeof(messages));
             screenMutex.give();
             for (int i = 0; i < MESSAGE_LINES; i++) pros::lcd::print(FIRST_MESSAGE_LINE + i, "%s", messages[i]);
             pros::delay(40);
-            //
         }
     });
 
 
-    if (USE_UKF) startUkf(); // UKF owns the pose; status on line 7
-    else startPoseFusion(); // blends distance sensors into odom; gains on line 7
+    if (USE_UKF) startUkf();
+    else startPoseFusion();
 
     pros::Task cascadeTask([&]() {
-        while (pickingAuton) pros::delay(20); // driver buttons do nothing until X
+        while (pickingAuton) pros::delay(20);
         while (true) {
-            // auton drives the arm itself; R1Button's arm hold would fight it.
-            // Also skip while disabled on a switch/field: the controller arrows are picking
-            // the auton then, and Right would otherwise open the claw and drop the preload.
             bool fieldDisabled = pros::competition::is_connected() && pros::competition::is_disabled();
             if (autonRunning || fieldDisabled) {
                 pros::delay(20);
@@ -321,60 +380,28 @@ void initialize() {
 
 }
 
-/**
- * Runs while the robot is in the disabled state of Field Management System or
- * the VEX Competition Switch, following either autonomous or opontrol. When
- * the robot is enabled, this task will exit.
- */
+/* Runs while the robot is plugged into a field or competition switch but turned off
+   (before or between match periods). Does nothing. */
 void disabled() {}
 
-/**
- * Runs after initialize(), and before autonomous when connected to the Field
- * Management System or the VEX Competition Switch. This is intended for
- * competition-specific initialization routines, such as an autonomous selector
- * on the LCD.
- *
- * This task will exit when the robot is enabled and autonomous or opontrol
- * starts.
- */
+/* Runs while the robot waits on the field before the match. Lets the driver pick the auton
+   with the controller. It is shut off automatically when the match starts. */
 void competition_initialize() {
     competitionAutonSelector();
 }
 
-/**
- * Runs the user autonomous code. This function will be started in its own task
- * with the default priority and stack size whenever the robot is enabled via
- * the Field Management System or the VEX Competition Switch in the autonomous
- * mode. Alternatively, this function may be called in initialize or opontrol
- * for non-competition testing purposes.
- *
- * If the robot is disabled or communications is lost, the autonomous task
- * will be stopped. Re-enabling the robot will restart the task, not re-start it
- * from where it left off.
- */
+/* Runs at the start of a match, during the autonomous period. Turns on the position
+   tracker, then runs the route that was picked. Each route sets its own starting spot. */
 
 void autonomous() { 
 
     poseFusionEnabled = true;
     ukfEnabled = true;
-    // runs whatever the brain/controller selector shows; the route sets its own start pose
     runSelectedAuton();
 }
 
-/**
- * Runs the operator control code. This function will be started in its own task
- * with the default priority and stack size whenever the robot is enabled via
- * the Field Management System or the VEX Competition Switch in the operator
- * control mode.
- *
- * If no competition control is connected, this function will run immediately
- * following initialize().
- *
- * If the robot is disabled or communications is lost, the
- * operator control task will be stopped. Re-enabling the robot will restart the
- * task, not resume it from where it left off.
- */
-
+/* Test for the turning settings: starts at 0 degrees and turns to 90, 180 and 360,
+   waiting 4 seconds after each turn so you can watch how well it stopped. */
 void rotationChassisPID(){
     chassis.setPose(0, 0, 0);
     chassis.turnToHeading(90, 1000);
@@ -385,6 +412,8 @@ void rotationChassisPID(){
     pros::delay(4000);
 }
 
+/* Test for the driving settings: drives forward 24 inches, then to 48 inches, then backs up
+   to the start, waiting 5 seconds after each move so you can watch how well it stopped. */
 void linearChassisPID(){
     chassis.setPose(0, 0, 0);
     chassis.moveToPoint(0, 24, 2000);
@@ -395,7 +424,11 @@ void linearChassisPID(){
     pros::delay(5000);
 }
 
+/* True while the L1 claw button is moving the lift, so driver control doesn't stop the lift. */
 bool L1Bool = false;
+/* Gives back how much power to use when driving the lift down.
+   0 if it's already below zero, a little gentler (-100) when the claw is holding something,
+   and full power (-127) when the claw is open. */
 float cascadeDownSpeed(){
     // float a = fmax(0, getCascadeInches());
     // return -120*pow(a,.3);
@@ -403,17 +436,31 @@ float cascadeDownSpeed(){
     if(clawBool) return -100;
     return -127;
 }
+/* What the lift does when no one is moving it. Near the bottom, it gently pushes down so the
+   rubber bands can't pop it up. Anywhere higher, it stops and the motor brake holds it in place. */
 void cascadeIdle() {
-    if (getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN) cascade.move(-CASCADE_HOLD_DOWN_POWER); // keep the bands from popping it up
-    else cascade.move(0); // hold brake keeps it where it is
+    if (getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN) cascade.move(-CASCADE_HOLD_DOWN_POWER);
+    else cascade.move(0);
 }
+/* Driver control. Runs when the driver period starts (or right after initialize() when not on a field).
+   It first clears autonRunning, since the field cuts off the auton at 15 seconds before the
+   route can clear it itself. Keeps the position tracker on, turns off the older position fixer,
+   and starts the L1 claw button. Then, about 40 times a second:
+   - Left stick up/down drives, right stick left/right turns.
+   - L2 flips the wedge in or out (it won't come out while a toucher is out).
+   - Y flips the right toucher, the Right arrow flips the left toucher (neither comes out while the wedge is out).
+   - The Left arrow fixes the robot's position using the distance sensors.
+   - Down runs the toggle by hand (see manualToggle()).
+   - Hold B to raise the lift. Hold R2 to lower it (it stops pushing once it reaches the bottom).
+     Either one first cancels any lift move the L1 button started, so they don't fight.
+   - Otherwise the lift rests (see cascadeIdle()), unless the L1 button is moving it. */
 void opcontrol() {
-    // the field kills autonomous() at 15 s, so it never gets to clear this itself
     autonRunning = false;
     poseFusionEnabled = false;
     // offsetTuner(0, 48, 90); // robot center at (x, y) facing heading, square to the walls
     // sensorNoiseTest();
-    ukfEnabled = true; // UKF keeps running in driver control
+    // ukfCalibration(); // front sensor 6-10 in from a wall, 30 in clear behind; then tools/ukf_tool fit
+    ukfEnabled = true;
     
     // tuneCascadePID(5,80); // blocks ~15 s and L1 does nothing until it's done - only enable to tune
     // tuneAngularPID(90,60);
@@ -446,11 +493,9 @@ void opcontrol() {
     L1Button();
     while (true) {
 
-        // get left y and right y positions
         int leftY = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
         int rightX = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
 
-        // move the robot
         chassis.arcade(leftY, rightX);
         // if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_LEFT)){
         //     moveCascadeTo(10);
@@ -482,8 +527,8 @@ void opcontrol() {
         double cascadePos = getCascadeInches();
         
         if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B)){
-            stopCascadeMove(); // don't fight an L1 lift still running
-            cascade.move(127); // Move Up
+            stopCascadeMove();
+            cascade.move(127);
         }
         else if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)){
             /*stopCascadeMove();
@@ -502,59 +547,68 @@ void opcontrol() {
         
         
         
-        // delay to save resources
         pros::delay(25);
     }
 }
 
 
 
+/* Starts the L1 claw button, which runs in the background so pressing L1 still works while
+   the lift is moving.
+   - If the claw is OPEN when you press L1: it closes as soon as the claw sensor sees something
+     close enough (or about to be close enough), or when you let go of L1 if nothing was grabbed.
+     After closing, the lift goes up GRAB_LIFT_IN inches.
+   - If the claw is CLOSED when you press L1: holding L1 lowers the lift (it stops any lift
+     still going up first). Letting go opens the claw and sends the lift to the bottom.
+   Each new lift move gets a number, so an older lift move that's been replaced knows not to
+   clear L1Bool when it finishes. */
 void L1Button(){
     // toggleMotor.move(-50);
     //     pros::delay(2000);
     pros::Task clawTask([]() {
-        constexpr int    GRAB_DIST_MM = 50; // minimum dist
-        constexpr double CLAW_CLOSE_MS = 50; // how long it takes to actually close
-        constexpr int    PREDICT_MAX_MM = 304; // a distance close enough for readings ~ 12 inches
-        constexpr double MIN_APPROACH = 0.05; // m/s, ignore noise below this
+        constexpr int    GRAB_DIST_MM = 50; /* close enough to grab right away (mm) */
+        constexpr double CLAW_CLOSE_MS = 50; /* how long the claw takes to actually close (ms) */
+        constexpr int    PREDICT_MAX_MM = 304; /* only guess ahead when the object is this close (about 12 inches) */
+        constexpr double MIN_APPROACH = 0.05; /* ignore approach speeds slower than this (m/s); that's just sensor noise */
 
-        // true if the object will be in the claw by the time the pneumatics finish closing
+        /* Says yes if the object in front of the claw will be in the claw by the time it
+           finishes closing: either it's already close enough, or it's coming in fast enough
+           to get there in time. Says no if the sensor sees nothing or the reading is bad. */
         auto shouldClose = [&]() {
             int dist = clawSensor.get_distance();  
-            if (dist <= 0 || dist >= 9999) return false;   // no object / error
+            if (dist <= 0 || dist >= 9999) return false;
             if (dist <= GRAB_DIST_MM) return true;
             if (dist > PREDICT_MAX_MM) return false;
             double approach =  clawSensor.get_object_velocity(); 
             if (approach == PROS_ERR_F || !std::isfinite(approach)) return false;
             if (approach < MIN_APPROACH) return false;
-            return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS; // ms until it reaches grab point
+            return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS;
         };
 
-        // The lifts run in their own task so this loop never blocks: L1 presses during a lift
-        // still count. l1Job tells an old lift task it's been replaced (don't clear L1Bool).
         static std::atomic<uint32_t> l1Job{0};
 
-        // close the claw, then lift GRAB_LIFT_IN in the background
+        /* Closes the claw, then (in the background) waits for it to finish closing and
+           raises the lift GRAB_LIFT_IN inches. */
         auto grab = []() {
-            clawBool = true; // true = closed
+            clawBool = true;
             claw.set_value(clawBool);
             uint32_t job = ++l1Job;
-            L1Bool = true; // keeps opcontrol's cascadeIdle() off the lift
+            L1Bool = true;
             pros::Task liftTask([job]() {
-                pros::delay((uint32_t)CLAW_CLOSE_MS); // let the claw close first
-                if (l1Job == job) moveCascadeTo(GRAB_LIFT_IN, 2000, false); // blocking: L1Bool clears after
+                pros::delay((uint32_t)CLAW_CLOSE_MS);
+                if (l1Job == job) moveCascadeTo(GRAB_LIFT_IN, 2000, false);
                 if (l1Job == job) L1Bool = false;
             });
         };
 
-        // open the claw, then go to the bottom in the background
+        /* Opens the claw, then (in the background) sends the lift to the bottom. */
         auto release = []() {
-            clawBool = false; // false = open
+            clawBool = false;
             claw.set_value(clawBool);
             uint32_t job = ++l1Job;
             L1Bool = true;
             pros::Task dropTask([job]() {
-                moveCascadeTo(0, 2000, false); // blocking: L1Bool clears after
+                moveCascadeTo(0, 2000, false);
                 if (l1Job == job) L1Bool = false;
             });
         };
@@ -571,26 +625,26 @@ void L1Button(){
 
             if (justPressed) {
                 grabbedThisPress = false;
-                lowering = clawBool; // claw closed (holding something) at press time -> lower and release
+                lowering = clawBool;
                 if (lowering) {
-                    ++l1Job;           // an old lift task must not clear L1Bool
-                    stopCascadeMove(); // stop a grab lift that's still going up
+                    ++l1Job;
+                    stopCascadeMove();
                 }
             }
 
-            if (lowering) { // claw is closed: hold = lower, release = open and go to the bottom
-                if (pressed) { // go down
-                    L1Bool = true; // block opcontrol's cascadeIdle()
-                    if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed()); // -100 with the claw closed
+            if (lowering) {
+                if (pressed) {
+                    L1Bool = true;
+                    if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed());
                     else cascadeIdle();
                 } else if (justReleased) {
                     release();
-                    lowering = false; // finished lowering cascade
+                    lowering = false;
                 }
-            } else if (!clawBool) { // claw is open: grab when the sensor sees it, or on release
+            } else if (!clawBool) {
                 if (pressed && !grabbedThisPress && shouldClose()) {
                     grab();
-                    grabbedThisPress = true; // ignore the eventual release
+                    grabbedThisPress = true;
                 } else if (justReleased && !grabbedThisPress) {
                     grab();
                 }
@@ -600,15 +654,16 @@ void L1Button(){
         }
     });
 }
+/* Runs the toggle by hand while the driver holds the Down button. While it's held, the automatic
+   color sorter backs off. When the button is let go, the toggle stops and the sorter takes over again. */
 void manualToggle() {
-    // Hold R1 to run the toggle by hand; the auto toggle task backs off while it's held.
     static bool manual = false;
     if (controller.get_digital(pros::E_CONTROLLER_DIGITAL_DOWN)) {
         manual = true;
         autoToggleEnabled = false;
         toggleMotor.move(100);
         // gaveUp=true;
-    } else if (manual) { // just released: stop and hand control back to the task
+    } else if (manual) {
         manual = false;
         toggleMotor.move(0);
         autoToggleEnabled = true;
@@ -619,17 +674,21 @@ void manualToggle() {
 bool autoToggleEnabled = true;
 
 
-// Color sort: spin at a fixed speed until our color is in front of the sensor, then stop and hold.
-// "trv" on brain line 2 = degrees the toggle coasted after seeing our color (how far it overshot
-// because of sensor lag + braking). If it keeps stopping past our color, lower kSearchSpeedFrac.
-constexpr double kSearchSpeedFrac = 0.8; // fraction of max rpm while searching - lower = more accurate stop
-constexpr uint32_t kMaxSpinMs = 5000;    // give up on an object after this long (jammed / no colors seen)
-constexpr uint32_t kWrongMs = 150;       // after stopping, re-sort if it reads "not ours" this long (someone turned it)
+/* Color sorter settings. The sorter spins the toggle until our color faces the sensor, then stops and holds.
+   "trv" on brain line 2 shows how many degrees the toggle kept rolling after it saw our color
+   (because the sensor is a little slow and braking takes time). If it keeps stopping past our
+   color, lower kSearchSpeedFrac. */
+constexpr double kSearchSpeedFrac = 0.8; /* how fast it spins while looking, as a share of top speed. Lower = stops more exactly */
+constexpr uint32_t kMaxSpinMs = 5000;    /* give up on a piece after this long (stuck, or no color seen) */
+constexpr uint32_t kWrongMs = 150;       /* after stopping, sort again if it reads "not ours" for this long (someone turned it) */
 double toggleLastTravel = 0;
 
+/* True if the color sensor's color reading counts as red. */
 static bool hueIsRed(double hue) { return hue > 350 || hue < 35; }
+/* True if the color sensor's color reading counts as blue. */
 static bool hueIsBlue(double hue) { return hue > 100 && hue < 240; }
 
+/* Gives back the toggle motor's top speed (rpm), based on which gear cartridge is in it. */
 static int toggleMaxRpm() {
     switch (toggleMotor.get_gearing()) {
         case pros::v5::MotorGears::red: return 100;
@@ -638,15 +697,30 @@ static int toggleMaxRpm() {
     }
 }
 
-// Used by toggleAuto() in autons.cpp so it sorts with the same colors and speed as the task below.
-constexpr int kObjectProx = 100; // proximity above this = something is in front of the sensor
+constexpr int kObjectProx = 100; /* closeness reading above this = something is in front of the sensor */
+/* True if something is in front of the toggle's color sensor and it shows our alliance color.
+   Used by toggleAuto() in autons.cpp, so it sorts with the same colors as the sorter below. */
 bool toggleSeesOurs() {
-    if (toggleSensor.get_proximity() <= kObjectProx) return false; // nothing in front of the sensor
+    if (toggleSensor.get_proximity() <= kObjectProx) return false;
     double hue = toggleSensor.get_hue();
     return isRed ? hueIsRed(hue) : hueIsBlue(hue);
 }
+/* Gives back how fast (rpm) the toggle spins while looking for our color. */
 int toggleSearchRpm() { return (int)(toggleMaxRpm() * kSearchSpeedFrac); }
 
+/* Starts the automatic color sorter in the background. It waits until the auton is picked, then
+   checks the toggle's color sensor 100 times a second:
+   - Pressing X on the controller switches our alliance color (for testing).
+   - If someone is running the toggle by hand, it stays out of the way.
+   - Nothing in front of the sensor: the toggle stops and the sorter starts fresh.
+   - Waiting: when a piece shows up, if it's already our color it holds still. If not, it waits
+     0.2 seconds and starts spinning.
+   - Spinning: turns the toggle until our color is seen, then stops and holds. If it spins for
+     5 seconds without finding our color, it gives up until that piece is taken away.
+   - Holding: keeps watching. For the first 0.3 s it records how far the toggle rolled after
+     stopping. If the other alliance's color shows up, it spins again right away. If it sees
+     "not ours" (no clear color, or an edge) for 150 ms, it also spins again. The short wait stops
+     a shaky reading from making it twitch. */
 void startAutoToggle() {
     pros::Task toggleTask([]() {
         enum class State { Idle, Search, Done };
@@ -662,23 +736,23 @@ void startAutoToggle() {
         while (true) {
             if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_X)) {
                 isRed = !isRed;
-            } // toggles colors for testing
+            }
 
-            if (!autoToggleEnabled) { // don't touch it - we r manually spinning
+            if (!autoToggleEnabled) {
                 state = State::Idle;
                 gaveUp = false;
                 pros::delay(10);
                 continue;
             }
 
-            bool objectPresent = toggleSensor.get_proximity() > kObjectProx; // check this value
+            bool objectPresent = toggleSensor.get_proximity() > kObjectProx;
             double hue = toggleSensor.get_hue();
             bool seesRed = hueIsRed(hue), seesBlue = hueIsBlue(hue);
             bool seesOurs = isRed ? seesRed : seesBlue;
             bool seesOpposite = isRed ? seesBlue : seesRed;
             uint32_t now = pros::millis();
 
-            if (!objectPresent) { // object left: reset
+            if (!objectPresent) {
                 gaveUp = false;
                 if (state != State::Idle) toggleMotor.move_velocity(0);
                 state = State::Idle;
@@ -688,7 +762,7 @@ void startAutoToggle() {
                 case State::Idle:
                     if (objectPresent && !gaveUp) {
                         if (seesOurs) {
-                            toggleMotor.move_velocity(0); // already right, hold
+                            toggleMotor.move_velocity(0);
                         } else {
                             pros::delay(200);
                             state = State::Search;
@@ -700,29 +774,25 @@ void startAutoToggle() {
                 case State::Search:
                     toggleMotor.move_velocity(searchRpm);
                     if (seesOurs) {
-                        toggleMotor.move_velocity(0); // brake mode HOLD keeps it there
+                        toggleMotor.move_velocity(0);
                         stopPos = toggleMotor.get_position();
                         stopTime = now;
                         notOursSince = 0;
                         state = State::Done;
                     } else if (now - stateStart > kMaxSpinMs) {
                         toggleMotor.move_velocity(0);
-                        gaveUp = true; // don't retry until the object leaves
+                        gaveUp = true;
                         state = State::Idle;
                     }
                     break;
 
                 case State::Done:
-                    // Holding on ours. Keep watching: if it overshot, or a human turns it off our
-                    // color later, sort again.
-                    if (now - stopTime < 300) toggleLastTravel = toggleMotor.get_position() - stopPos; // coast only
+                    if (now - stopTime < 300) toggleLastTravel = toggleMotor.get_position() - stopPos;
                     if (seesOurs) {
                         notOursSince = 0;
                     } else if (notOursSince == 0) {
                         notOursSince = now;
                     }
-                    // Opposite color = re-sort right away. No color / edge = wait kWrongMs so a
-                    // noisy reading or a face edge doesn't make it twitch.
                     if (seesOpposite || (notOursSince != 0 && now - notOursSince > kWrongMs)) {
                         state = State::Search;
                         stateStart = now;

@@ -10,16 +10,18 @@
 #include <cmath>
 
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
+   Heights and settings
+   --------------------------------------------------------------------------- */
 
-// Tune from 2in -4in
+/* Extra height (inches) added on top of every stack height below, so the claw clears the stack
+   before dropping. An older note said to tune this between 2 and 4 inches. */
 double heightClearance = 10;
 int waitTimeClearingMatchloader = 200;
 
-// Stack Heights
-// Alliance
+/* Lift heights (inches) for scoring at each goal. "justPin" = an empty goal with just the pin,
+   "stack1" = one stack already on it, and so on. */
+/* Alliance goal */
 double justPinAlliance = 6.190 + heightClearance;
 double stack1Alliance = 9.356 + heightClearance;
 double stack2Alliance = 15.223 + heightClearance;
@@ -27,14 +29,14 @@ double stack3Alliance = 20.820 + heightClearance;
 double stack4Alliance = 26.481 + heightClearance;
 double stack5Alliance = 31.859 + heightClearance;
 
-// Neutral
+/* Neutral goal */
 double justPinNeutral = 8.064 + heightClearance;
 double stack1Neutral = 10.932 + heightClearance;
 double stack2Neutral = 16.612 + heightClearance;
 double stack3Neutral = 22.226 + heightClearance;
 double stack4Neutral = 27.699 + heightClearance;
 
-// Middle
+/* Middle goal */
 double justPinMiddle = 11.753 + heightClearance;
 double stack1Middle = 14.414 + heightClearance;
 double stack2Middle = 20.110 + heightClearance;
@@ -42,33 +44,41 @@ double stack3Middle = 24.581 + heightClearance;
 double stack4Middle = 30.453 + heightClearance;
 
 
-// ---------------------------------------------------------------------------
-// Helper functions for robot mechanics
-// ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
+   Helpers for the lift (cascade), claw and toggle
+   --------------------------------------------------------------------------- */
 
-// Bumped by every new cascade command. A command that sees it change stops, so a background
-// lift (closeClawSearching) never fights the next openClaw()/moveCascadeTo() - newest one wins.
+/* A ticket number for the lift. Every new lift command takes a new number. A lift move that
+   sees the number change stops, so two lift commands never fight each other. The newest one wins. */
 static std::atomic<uint32_t> cascadeOwner{0};
 
-// ---- Homing: the rubber bands make the power-on height different every time, so drive down
-// until the cascade stalls on the hard stop and zero the sensor there.
+/* Homing (finding the bottom): the rubber bands make the lift sit at a different height every
+   time the robot turns on. So we drive it down until it stops against the bottom, and call that 0.
+   cascadeHomed = already done since power on. cascadeHoming = doing it right now. */
 bool cascadeHomed = false;
 static std::atomic<bool> cascadeHoming{false};
 
+/* Waits until the lift has finished finding the bottom, if it is doing that right now. */
 static void waitForCascadeHome() {
     while (cascadeHoming) pros::delay(10);
 }
 
+/* Finds the bottom of the lift. Drives it down at full power until it stops moving (moves less
+   than 0.05 inches in half a second), ignoring the first 0.3 seconds while it gets going. Gives up
+   after the time limit plus 1 extra second. Either way it calls that spot 0, since it's the best
+   guess at the bottom. Then it keeps pushing down gently so the rubber bands can't lift it, and
+   shows on the brain screen what happened: "stall" means it found the bottom, "TIMEOUT" means
+   it ran out of time, and the distance shows how far it moved (about 0 = it never moved). */
 static void homeCascadeNow(int timeoutMs) {
-    constexpr int   HOME_POWER = 127;    // down power while homing - raise if the bands stop it before the hard stop
-    constexpr int   GRACE_MS = 300;     // ignore the stall check while it starts moving
-    constexpr int   STALL_MS = 500;     // moved less than STALL_IN in this long = on the hard stop
+    constexpr int   HOME_POWER = 127;    /* power going down. Raise it if the bands stop the lift before the bottom */
+    constexpr int   GRACE_MS = 300;
+    constexpr int   STALL_MS = 500;
     constexpr float STALL_IN = 0.05f;
 
     cascade.set_brake_mode(pros::MotorBrake::hold);
     uint32_t start = pros::millis();
     float startPos = getCascadeInches();
-    float windowPos = startPos;       // position at the start of the current stall window
+    float windowPos = startPos;
     uint32_t windowStart = start;
     bool stalled = false;
     while (pros::millis() - start < (uint32_t)timeoutMs+1000) {
@@ -76,53 +86,60 @@ static void homeCascadeNow(int timeoutMs) {
         uint32_t now = pros::millis();
         float pos = getCascadeInches();
         if (now - start < (uint32_t)GRACE_MS || std::abs(pos - windowPos) > STALL_IN) {
-            windowPos = pos; // still moving: start a new window
+            windowPos = pos;
             windowStart = now;
         } else if (now - windowStart >= (uint32_t)STALL_MS) {
-            stalled = true; // on the hard stop
+            stalled = true;
             break;
         }
         pros::delay(10);
     }
     float travel = startPos - getCascadeInches();
     uint32_t took = pros::millis() - start;
-    // zero here either way: on a timeout it's still the best guess at the bottom
     cascade_sensor.reset_position();
-    cascade.move(-CASCADE_HOLD_DOWN_POWER); // keep it down against the bands
+    cascade.move(-CASCADE_HOLD_DOWN_POWER);
     cascadeHomed = true;
     cascadeHoming = false;
-    // what happened, on the brain: "stall" = found the hard stop. travel ~0 = it never moved.
     screenPrint(SCREEN_TOOL, "Home: %s %lums down %.2fin", stalled ? "stall" : "TIMEOUT",
                 (unsigned long)took, (double)travel);
 }
 
+/* Finds the bottom of the lift and waits until it's done. Only does it once per power on.
+   Stops any lift move that's still going first. */
 void homeCascade(int timeoutMs) {
-    waitForCascadeHome(); // one at a time
-    if (cascadeHomed) return; // already zeroed this power cycle
+    waitForCascadeHome();
+    if (cascadeHomed) return;
     cascadeHoming = true;
-    ++cascadeOwner; // stop any cascade move still running
+    ++cascadeOwner;
     homeCascadeNow(timeoutMs);
 }
 
+/* Same as homeCascade(), but it runs in the background so the code keeps going right away.
+   Any lift move asked for right after this will wait until the bottom is found, and won't
+   get cancelled by it. */
 void homeCascadeAsync(int timeoutMs) {
-    if (cascadeHomed || cascadeHoming) return; // already zeroed, or homing right now
-    cascadeHoming = true; // set before the task starts so a moveCascadeTo() right after waits
-    ++cascadeOwner; // stop any cascade move still running (done here, not in the task, so a
-                    // moveCascadeTo() called right after this isn't cancelled by the homing task)
+    if (cascadeHomed || cascadeHoming) return;
+    cascadeHoming = true; /* must be set here, before the background part starts, so a lift move right after this waits */
+    ++cascadeOwner; /* done here, not in the background part, so a lift move right after this isn't cancelled */
     pros::Task homeTask([timeoutMs]() { homeCascadeNow(timeoutMs); });
 }
 
-// Number of moveCascadeTo() calls still running (async ones count from the moment they're called).
+/* How many lift moves are still going (background ones count from the moment they're asked for). */
 static std::atomic<int> cascadeMovesRunning{0};
 
-// The actual PID loop. `me` is the owner number claimed by the caller.
+/* Does the actual lift move. Waits until the bottom has been found, then every 10 ms checks how
+   far the lift is from the target height and sets the motor power to close the gap. Stops if a
+   newer lift command takes over. Finishes when it's within 0.3 inches, or the time runs out.
+   If it is aimed at the bottom and is already at or below the target, it counts as done, so it
+   won't lift itself back up. When aimed at the bottom (or it ended up near the bottom), it keeps
+   pushing down gently so the rubber bands can't pull it up. Otherwise it holds still. */
 static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
-    waitForCascadeHome(); // don't move until the sensor is zeroed
+    waitForCascadeHome();
     cascade_pid.reset();
     uint32_t start = pros::millis();
 
     while (true) {
-        if (cascadeOwner != me) return; // a newer cascade command took over
+        if (cascadeOwner != me) return;
 
         float current_pos_inches = getCascadeInches();
         float error = targetInches - current_pos_inches;
@@ -131,14 +148,10 @@ static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
         output = std::clamp(output, -127.0f, 127.0f);
         cascade.move(output);
 
-        // stop when at target or the timer runs out. No homing, so the real bottom can read below 0:
-        // when aimed at the bottom and already at or below the target, it's done - don't lift it back up.
         bool atBottom = targetInches <= CASCADE_HOLD_DOWN_ZONE_IN && current_pos_inches <= targetInches;
         bool atTarget = std::abs(error) < .3 || atBottom;
         if (atTarget || pros::millis() - start > (uint32_t)timeoutMs) {
             cascade.set_brake_mode(pros::MotorBrake::hold);
-            // aimed at the bottom (or ended up there): keep pushing down so the bands can't lift it,
-            // even if it timed out a bit above the zone
             if (targetInches <= CASCADE_HOLD_DOWN_ZONE_IN || getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN)
                 cascade.move(-CASCADE_HOLD_DOWN_POWER);
             else cascade.move_velocity(0);
@@ -148,8 +161,10 @@ static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
     }
 }
 
+/* Moves the lift to a height in inches. If async is true it happens in the background and the
+   robot can drive at the same time. It takes its ticket number right away, so the order you call
+   lift commands in decides which one wins. */
 void moveCascadeTo(double targetInches, int timeoutMs, bool async) {
-    // Claim the cascade right now (not inside the task), so call order decides who wins.
     uint32_t me = ++cascadeOwner;
     ++cascadeMovesRunning;
     // targetInches+=5;//prob remov this 
@@ -164,59 +179,65 @@ void moveCascadeTo(double targetInches, int timeoutMs, bool async) {
     }
 }
 
+/* Waits until every lift move still going has finished. */
 void waitForCascade() {
     while (cascadeMovesRunning > 0) pros::delay(10);
 }
 
+/* Stops any lift move that's still going. */
 void stopCascadeMove() { ++cascadeOwner; }
 
+/* Scores what the claw is holding. Waits for any lift move to reach its height first. Then lowers
+   the lift for lowerMs milliseconds (pushing gently once it hits the bottom), opens the claw, and
+   sends the lift back down to 0. If async is true the lift goes down in the background so the
+   robot can start driving right away. If false, it waits until the lift is down (up to 2 seconds). */
 void openClaw(int lowerMs = 450, bool async =true) {
     waitForCascadeHome();
-    waitForCascade(); // let a moveCascadeTo() that's still going reach its height before scoring
-    ++cascadeOwner; // stop a background lift that's still running
+    waitForCascade();
+    ++cascadeOwner;
     uint32_t start = pros::millis();
     while (pros::millis() - start < (uint32_t)lowerMs) {
-        if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed()); // go down
-        else cascadeIdle(); // at the bottom: push down gently
+        if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed());
+        else cascadeIdle();
         pros::delay(10);
     }
     clawBool = false;
-    claw.set_value(clawBool); // open
+    claw.set_value(clawBool);
     if(async){
-        moveCascadeTo(0, 2000, true); // down to 0 in the background: returns right away so the drive starts now
+        moveCascadeTo(0, 2000, true);
     }
     else {
-        moveCascadeTo(0, 2000, false); // blocks until the cascade reaches 0 (or 2000 ms)
+        moveCascadeTo(0, 2000, false);
     }
     
 };
 
-// Creeps forward until the claw sensor sees something (or timeoutMs runs out), then closes the
-// claw either way and returns right away. The wait for the claw to close and the lift both run
-// in a background task, so the next drive move starts immediately while the cascade goes up.
+/* Grabs a stack. First waits for the robot to finish its current drive. Then creeps forward
+   slowly until the claw's sensor sees a stack close enough, or the time runs out. It closes
+   early if a stack is coming in fast enough that it will be in the claw by the time the claw
+   finishes closing (same idea as the driver grab button in main.cpp). It closes the claw either
+   way, so a missed reading still grabs. Then it lifts the stack to cascadeLift inches in the
+   background, so the robot can start its next drive right away. */
 void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, int timeoutMs = 500) {
-    // same prediction + grab as L1Button() in main.cpp
-    constexpr int    GRAB_DIST_MM = 50; // minimum dist
-    constexpr double CLAW_CLOSE_MS = 40; // how long it takes to actually close
-    constexpr int    PREDICT_MAX_MM = 304; // a distance close enough for readings ~ 12 inches
-    constexpr double MIN_APPROACH = 0.05; // m/s, ignore noise below this
+    constexpr int    GRAB_DIST_MM = 50; /* close right away if the stack is this close (mm) */
+    constexpr double CLAW_CLOSE_MS = 40; /* how long the claw takes to close (ms) */
+    constexpr int    PREDICT_MAX_MM = 304; /* only guess ahead when the stack is within about 12 inches */
+    constexpr double MIN_APPROACH = 0.05; /* speeds slower than this are just sensor jitter */
 
-    // true if the object will be in the claw by the time the pneumatics finish closing
+    /* Says yes if the stack is already in the claw, or will be by the time the claw finishes closing. */
     auto shouldClose = [&]() {
         int dist = clawSensor.get_distance();
-        if (dist <= 0 || dist >= 9999) return false;   // no object / error
+        if (dist <= 0 || dist >= 9999) return false;
         if (dist <= GRAB_DIST_MM) return true;
         if (dist > PREDICT_MAX_MM) return false;
         double approach =  clawSensor.get_object_velocity();
         if (approach == PROS_ERR_F || !std::isfinite(approach)) return false;
         if (approach < MIN_APPROACH) return false;
-        return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS; // ms until it reaches grab point
+        return (dist - GRAB_DIST_MM) / approach < CLAW_CLOSE_MS;
     };
 
-    // let an async move before this finish first, so the creep below doesn't fight it
     chassis.waitUntilDone();
 
-    // creep forward until the sensor says grab, or the time runs out
     uint32_t start = pros::millis();
     while (pros::millis() - start < (uint32_t)timeoutMs && !shouldClose()) {
         chassis.arcade(70, 0);
@@ -224,41 +245,48 @@ void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, 
     }
     chassis.arcade(0, 0);
 
-    // grab either way, so a missed sensor reading still closes the claw (true = closed)
     clawBool = true;
     claw.set_value(clawBool);
-    // lift in the background so the drivetrain is free right away
-    uint32_t me = ++cascadeOwner; // claim the cascade now
+    uint32_t me = ++cascadeOwner;
     pros::Task liftTask([=]() {
-        pros::delay(CLAW_CLOSE_MS + liftDelayMs); // wait for the claw to close, plus any extra
-        if (cascadeOwner != me) return; // something else moved the cascade during the wait
-        moveCascadeTo(cascadeLift, 2000, false); // already in a task
+        pros::delay(CLAW_CLOSE_MS + liftDelayMs);
+        if (cascadeOwner != me) return;
+        moveCascadeTo(cascadeLift, 2000, false);
     });
     pros::delay(150);
 }
 
+/* Closes the claw right away (no searching) and lifts a little higher than a normal grab,
+   in the background. */
 void closeClawReg(){
-    clawBool = true; // true = closed
+    clawBool = true;
     claw.set_value(clawBool);
     moveCascadeTo(GRAB_LIFT_IN+2);
 }
 
+/* Spins the toggle until its color sensor shows our alliance color, or the time runs out, then
+   stops it there (the motor holds it in place). The timer doesn't start until the robot has
+   stopped driving, so it gets the full time once it arrives. */
 void toggleAuto(int timeoutMs = 1000) {
     uint32_t start = pros::millis();
     while (!toggleSeesOurs() && pros::millis() - start < (uint32_t)timeoutMs) {
-        if (chassis.isInMotion()) start = pros::millis(); // still driving in: the timeout starts once we arrive
+        if (chassis.isInMotion()) start = pros::millis();
         toggleMotor.move_velocity(toggleSearchRpm());
         pros::delay(10);
     }
-    toggleMotor.move_velocity(0); // brake mode HOLD keeps it there
+    toggleMotor.move_velocity(0);
 }
 
-// ---------------------------------------------------------------------------
-// Skills Helper Functions | Repetitive motion
-// ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
+   Pieces of the routes that get used more than once
+   --------------------------------------------------------------------------- */
 
+/* Opening moves for the near side. Starts holding a pin in the claw, flips the toggle to our
+   color, and raises the lift. Drives to the alliance goal and drops the first pin. Backs out,
+   grabs the first stack and scores it on the same goal, then grabs a second stack and scores
+   that too. */
 void movementNearSide(){
-    //Setting up inital Pos
+    /* starting spot */
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(-63, 0, 0);
@@ -330,16 +358,16 @@ void movementNearSide(){
     // Getting out of way
     chassis.moveToPoint(-43, -8, 500, {.forwards = false});
 
-    // Getting first pin/cup stack
-    chassis.turnToPoint(-30, -18, 1000);//-30, -16 is fine at milo house
+    /* grab the first stack and score it */
+    chassis.turnToPoint(-30, -18, 1000); /* -30, -16 works fine on Milo's field */
     chassis.moveToPoint(-30, -18, 1000);
     closeClawSearching(stack1Alliance);
-    chassis.turnToPoint(-42, -23, 500);//-42, -25 works milo
-    chassis.moveToPoint(-42, -23, 1000, {});//high is curvier
+    chassis.turnToPoint(-42, -23, 500); /* -42, -25 works on Milo's field */
+    chassis.moveToPoint(-42, -23, 1000, {}); /* a higher number here makes the path curvier */
     pros::delay(400);
     openClaw(400);
 
-    // Getting second pin/cup stack & scoring
+    /* grab the second stack and score it */
     chassis.turnToPoint(-23, -23, 500, {.forwards = false});
     chassis.moveToPoint(-23, -23, 500, {.forwards = false});
 
@@ -354,60 +382,67 @@ void movementNearSide(){
     openClaw(400);
 }
 
+/* Skills: backs away from the goal, drives to the match loader, grabs a new stack there,
+   backs up and raises the lift to the given height. Ends ready to score. */
 void resettingForSkillsFirstGoal(int height){
-    // Resetting
+    /* back away */
     chassis.moveToPoint(-40, -58, 750, {.forwards=false});
 
-    // Move to Matchloader
+    /* go to the match loader and grab */
     chassis.turnToPoint(-63, -59, 750);
     chassis.moveToPoint(-63, -59, 1000, {}, false);
     closeClawReg();
     pros::delay(200);
 
-    // Resetting #2
+    /* back up and raise the lift */
     chassis.moveToPoint(-47, -59, 1000, {.forwards = false});
     pros::delay(200);
     moveCascadeTo(height, 2000);
 }
 
+/* Skills: one round trip on the near side alliance goal. Gets a new stack from the match loader,
+   then drives to the goal and scores it at the given height. */
 void skillsFirstGoal(double height){
     resettingForSkillsFirstGoal(height);
 
-    // Scoring
+    /* score */
     chassis.turnToPoint(-45, -30, 500);
     chassis.moveToPoint(-45, -30, 500, {}, false);
     pros::delay(500);
     openClaw(400);
 }
 
+/* Skills: turns around to face the far side alliance goal, waits ms milliseconds, drives there
+   and scores. */
 void spinMoveToGoal(int ms = 0){
-    // Spin moveeeee
     chassis.turnToPoint(-28, -48, 800);
     pros::delay(ms);
     chassis.moveToPoint(-28, -48, 750, {}, false);
     openClaw(200);
 }
 
+/* Skills: backs away from the far side goal to the match loader, grabs a new stack, raises the
+   lift to the given height, and backs up at full speed for 0.4 seconds. */
 void spinMoveReverse(double height){
-    // Get into position
     // chassis.arcade(-127, 0);
     // pros::delay(250);
     chassis.turnToPoint(-45, -58, 500, {.forwards = false});
     chassis.moveToPoint(-45, -58, 750, {.forwards=false});
 
-    // Move to Matchloader
+    /* go to the match loader and grab */
     chassis.turnToPoint(-63, -59, 750);
     chassis.moveToPoint(-63, -59, 750, {}, false);
     closeClawReg();
     pros::delay(150);
 
-    // Resetting #2
+    /* raise the lift and back away */
     moveCascadeTo(height, 2000);
     chassis.arcade(-127, 0);
     pros::delay(400);
 
 }
 
+/* Drives to the middle goal and scores what the claw is holding. */
 void scoreMiddle(){
     chassis.turnToPoint(-2, -2, 1000);
     chassis.moveToPoint(-2, -2, 2000, {}, false);
@@ -415,23 +450,26 @@ void scoreMiddle(){
     
 }
 
-// ---------------------------------------------------------------------------
-// Autonomous routines
-// ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
+   Autonomous routes
+   --------------------------------------------------------------------------- */
 
+/* Near side route. Does the near side opening (first pin plus two stacks), then drives to the
+   wall, swings in to grab the stack against the wall, backs up, raises the lift and scores it
+   on the alliance goal. */
 void NearSideAutonOneStack() {
 
     movementNearSide();
 
-    // Backing up
+    /* back up */
     chassis.turnToPoint(-47, -37, 1000, {.forwards = false});
     chassis.moveToPoint(-47, -37, 1000, {.forwards = false});
    
-    // Getting in position for wall stack
+    /* line up for the wall stack */
     chassis.turnToPoint(-57, -28, 500);
     chassis.moveToPoint(-57, -28, 2000, {.earlyExitRange=6});
 
-    // Getting wall stack
+    /* grab the wall stack */
     chassis.swingToHeading(260, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
     closeClawReg();
 
@@ -443,82 +481,89 @@ void NearSideAutonOneStack() {
     openClaw(250);
 }
 
+/* Far side opening. Starts holding a pin in the claw, flips the toggle to our color, raises the
+   lift, and drops the first pin on the alliance goal. Backs out, swings in to grab a stack from
+   the wall, backs up and scores it on the neutral goal. Then backs up, grabs a second wall stack,
+   and scores it on the alliance goal. The last step (backing away for the middle stack) comes
+   after a "return" and is skipped. */
 void movementFarSide (){
-    //Setting up inital Pos
+    /* starting spot */
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(0, -63, 0);
 
-    //Toggling
+    /* flip the toggle */
     toggleAuto();
     moveCascadeTo(justPinAlliance+1, 900, true);
 
-    // Getting to goal
+    /* drive up to the goal */
     chassis.turnToPoint(0, -59, 500);
     chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
 
-    // Scoring first pin
+    /* score the first pin */
     chassis.moveToPoint(-19, -50, 1000, {}, false);
     openClaw(400);
 
-    // Getting out of way
+    /* back out of the way */
     // chassis.arcade(-127,0);
     // pros::delay(200);
     chassis.turnToPoint(-5, -47, 500, {.forwards=false});
     chassis.moveToPoint(-5, -47, 500, {.forwards=false});
 
-    // Getting in position for wall stack
+    /* line up for the wall stack */
     chassis.turnToPoint(-19.5, -61, 500);
     chassis.moveToPoint(-19.5, -61, 2000, {.earlyExitRange=1});
 
-    // Getting wall stack
+    /* grab the wall stack */
     chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
     closeClawReg();
     
 
-    // Clearing
+    /* back up and raise the lift */
     chassis.turnToPoint(0, -51, 500, {.forwards = false});
     chassis.moveToPoint(0, -51, 500, {.forwards = false});
     moveCascadeTo(stack1Neutral+2, 1000);
 
-    // Going to goal & scoring
+    /* drive to the goal and score */
     chassis.turnToPoint(20, -53, 500, {.minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(20, -48, 800, {.earlyExitRange=2}, false);
     openClaw(250);
     
 
-    // ---------- The reverse-----------
+    /* ---------- now the same thing the other way ---------- */
 
     chassis.arcade(-127,0);
     pros::delay(200);
 
 
-    // Getting in position for wall stack
+    /* line up for the second wall stack */
     chassis.turnToPoint(20, -59, 500);
     chassis.moveToPoint(20, -59, 2000, {.earlyExitRange = 1});
 
-    // Getting wall stack
+    /* grab the wall stack */
     chassis.swingToHeading(170, DriveSide::RIGHT, 700, {.minSpeed=90,.earlyExitRange=4}, false);
     closeClawReg();
 
-    // Clearing
+    /* back up and raise the lift */
     chassis.turnToPoint(0, -51, 500, {.forwards = false});
     chassis.moveToPoint(0, -51, 500, {.forwards = false});
     moveCascadeTo(stack1Alliance, 1000);
 
-    // Going to goal & scoring
+    /* drive to the goal and score */
     chassis.turnToPoint(-21, -47, 500);
     chassis.moveToPoint(-21, -47, 1000, {}, false);
     openClaw(400);
     return;
-    // Clearing for middle stack
+    /* back away for the middle stack (skipped) */
     chassis.moveToPoint(-9, -47, 500, {.forwards = false});
 }
+/* Far side route for the win point. Right now it only runs the far side opening and then stops.
+   Everything after the first "return" (grabbing the middle stack and more) is skipped. */
 void FarSideAutonAWP() {
 
     movementFarSide();
     return;
-    // Grabbing middle stack
+    /* grab the middle stack (skipped) */
     chassis.turnToPoint(-21, -27, 500);
     chassis.moveToPoint(-21, -27, 500, {.earlyExitRange=1});
     closeClawSearching(stack1Neutral);
@@ -542,14 +587,17 @@ void FarSideAutonAWP() {
     openClaw(400);
 
 }
-void FarSideAutonNoDiagonal(){//go for far wall
+/* Far side route that goes for the far wall. Runs the far side opening, then drives up to the far
+   wall, swings in to grab the stack there, raises the lift and scores it on the last goal, and
+   backs off for a moment. The toggle step after the "return" is skipped. */
+void FarSideAutonNoDiagonal(){
     movementFarSide();
 
-    // going to far wall stack
+    /* drive to the far wall stack */
     chassis.turnToPoint(-58, 17, 500);
     chassis.moveToPoint(-58, 17, 2500);
 
-    // Getting wall stack
+    /* grab the wall stack */
     chassis.swingToHeading(300, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
     closeClawReg();
 
@@ -557,13 +605,13 @@ void FarSideAutonNoDiagonal(){//go for far wall
     moveCascadeTo(stack1Neutral);
     chassis.moveToPoint(-50, 9, 500);
 
-    // Going to last goal
+    /* drive to the last goal and score */
     chassis.turnToPoint(-45, 18, 500);
     chassis.moveToPoint(-45, 18, 2000, {.earlyExitRange=2}, false);
     openClaw(400);
 
 
-    // Toggling
+    /* back off (the toggle part after this is skipped) */
     // chassis.swingToHeading(90, DriveSide::LEFT, 300, {.maxSpeed=127});
     chassis.arcade(-127,0);
     pros::delay(120);
@@ -571,13 +619,21 @@ void FarSideAutonNoDiagonal(){//go for far wall
     chassis.moveToPoint(-70, 0, 1000, {.forwards = false, .minSpeed = 127});
     toggleAuto(1000);
     // pros::delay(450);
-    // Moving away from toggle
+    /* drive away from the toggle */
     chassis.arcade(127,0);
     pros::delay(100);
     chassis.arcade(0,0);
 
 }
 
+/* Skills route (red alliance). Does the near side opening, then scores two more stacks from the
+   match loader on the near side alliance goal, and grabs a pin from the match loader. Then does
+   four "spin move" round trips between the match loader and the far side alliance goal, scoring
+   a stack each time. Next it backs to the wall, flips the toggle, drives to the middle and scores.
+   Last, it grabs a stack near the middle and scores it on the middle goal. Everything after that
+   "return" (a second middle stack) is skipped.
+   The step notes inside the first half are left as // notes on purpose: that half can be
+   switched off as one block, and other comment marks inside it would break that. */
 void SkillsAuton() {
     // /*
     isRed=true;
@@ -646,7 +702,7 @@ void SkillsAuton() {
     chassis.turnToPoint(7, 7, 1000, {.forwards = false});
     chassis.moveToPoint(7, 7, 1000, {.forwards = false});
     // return ;
-    // Grab first stack
+    /* grab the first stack */
     chassis.turnToPoint(36, 36, 1000, {}, false);
     // return;
     // return;
@@ -658,7 +714,7 @@ void SkillsAuton() {
     return;
     chassis.moveToPoint(10, 10, 1000, {.forwards = false});
 
-    // Grab second stack
+    /* grab the second stack (skipped) */
     chassis.turnToPoint(36, 36, 1000, {}, false);
     chassis.moveToPoint(36, 36, 2000);
     // pros::delay(10000);
@@ -670,10 +726,13 @@ void SkillsAuton() {
     pros::delay(10);
 }
 
-// ---------------------------------------------------------------------------
-// Test / tuning 
-// ---------------------------------------------------------------------------
+/* ---------------------------------------------------------------------------
+   Tests and tuning
+   --------------------------------------------------------------------------- */
 
+/* Speed test. Drives forward at full power until the front distance sensor sees something closer
+   than 500 mm, showing a count (it goes up every 0.1 seconds) and how far it has gone on screen.
+   Then lets the robot coast to a stop. */
 void darwin_test() {
     int counter = 0;
     chassis.setPose(0, 0, 0);
@@ -688,6 +747,10 @@ void darwin_test() {
     chassis.arcade(0, 0);
 }
 
+/* Coasting test. Drives forward at full power for half a second, then cuts the power and lets it
+   coast. Shows the speed when the power was cut, then waits until the robot has nearly stopped
+   and shows a "time till stop". Note: that last number is the current speed times 20, not the
+   time it actually counted, so it may not mean what the label says. */
 void frictiontest() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
     chassis.arcade(127, 0);
@@ -700,9 +763,12 @@ void frictiontest() {
         pros::delay(50);
     }
     screenPrint(7, "Time till stop: %.4f seconds",
-                     vertical_rotation_sensor.get_velocity() * 20); // 20 = 1000/50 or 1 second / milli
+                     vertical_rotation_sensor.get_velocity() * 20);
 }
 
+/* Motor power test. Up and Down on the controller change the power by 10 (from 0 to 127, starting
+   at 47), and the power is shown on screen. Hold R2 to run the left drive motors at that power.
+   It never ends on its own. */
 void torquetest() {
     int torqueCount = 47;
     while (true) {
@@ -722,6 +788,8 @@ void torquetest() {
     }
 }
 
+/* Turns the robot to 90, 180, 270 and back to 0 degrees, waiting 4 seconds between each, to check
+   how well the turning settings work. The driving-straight version below it is switched off. */
 void tuningPID(){
     chassis.turnToHeading(90, 2000);
     pros::delay(4000);
@@ -742,14 +810,18 @@ void tuningPID(){
 
 }
 
-// IMU scale test
+/* Readings for the turning sensor (IMU) test below, shown on the screen while it runs:
+   whether it's running, total degrees turned, and fastest turn speed (degrees per second). */
 bool spinTestActive = false;
 double spinTestRotation = 0;
-double spinTestPeakRate = 0; // fastest turn rate seen since the last zero, deg/s
+double spinTestPeakRate = 0;
 
+/* Turning sensor (IMU) accuracy test. Spin the robot with the right joystick and compare the
+   degrees shown on screen to how far it really turned. A starts the count over from 0,
+   B ends the test. It also tracks the fastest turn speed. It counts from where it started
+   instead of resetting the sensor, so the robot's position tracking isn't thrown off. */
 void spinTest() {
     chassis.setBrakeMode(pros::E_MOTOR_BRAKE_COAST);
-    // Use an offset instead of tare_rotation() so LemLib's odom isn't disturbed.
     double start = imu.get_rotation();
     spinTestRotation = 0;
     spinTestPeakRate = 0;
@@ -769,6 +841,8 @@ void spinTest() {
     spinTestActive = false;
 }
 
+/* A spot for trying out new code. Right now it runs the claw search grab. Note: 10000 is passed
+   as the lift height, not the time limit. */
 void testing(){
     closeClawSearching(10000);
 

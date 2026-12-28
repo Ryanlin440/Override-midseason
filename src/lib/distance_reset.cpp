@@ -5,40 +5,46 @@
 
 namespace {
 
-// V5 distance sensor limits, in inches.
+/* The closest and farthest the V5 distance sensor can measure, in inches. */
 constexpr double MAX_RANGE = 78.74;
 constexpr double MIN_RANGE = 0.8;
-// beams to skip.
+/* If a sensor's beam hits the wall at a slant steeper than this many degrees, we ignore it.
+   Slanted beams give bad readings. */
 constexpr double MAX_INCIDENCE_DEG = 35.0;
-// Confidence (0-63) is only reported past 200 mm; below that PROS gives 63.
+/* The sensor rates how sure it is from 0 to 63. Readings rated below this get thrown out.
+   The sensor only gives a real rating past 200 mm (about 8 inches); closer than that it always says 63. */
 constexpr int MIN_CONFIDENCE = 30;
 
 constexpr double DEG_TO_RAD = M_PI / 180.0;
 
+/* Where one distance sensor sits on the robot and which way it points. */
 struct SensorMount {
     pros::Distance* sensor;
-    double offX;  // inches, + = right of center
-    double offY;  // inches, + = forward
-    double angle; // degrees clockwise from robot forward: front 0, right 90, back 180, left 270
+    double offX;  /* how far right of the robot's center, in inches */
+    double offY;  /* how far forward of the robot's center, in inches */
+    double angle; /* which way it points, in degrees clockwise: front 0, right 90, back 180, left 270 */
     const char* name;
-    double maxRange = MAX_RANGE; // inches, readings past this are ignored
+    double maxRange = MAX_RANGE; /* readings farther than this (inches) are ignored */
 };
 
-// Sensor positions and the field size come from include/localization/robot_config.hpp, shared with
-// the UKF and offsetTuner(), so they only get changed in one place. Which pros::Distance each
-// sensor is comes from distanceSensorFor() in main.cpp.
+/* Where each sensor sits, how big the field is, and which sensor is which all come from
+   robotConfig() in main.cpp. The position tracker (UKF) and offsetTuner() use the same list,
+   so only change them there. */
 constexpr int MAX_MOUNTS = 8;
 
+/* The list of all distance sensors on the robot, plus half the field's width. */
 struct MountTable {
     SensorMount mounts[MAX_MOUNTS];
     int count = 0;
     double fieldHalf = 0;
 };
 
+/* Builds the list of distance sensors from the robot's settings the first time it's asked,
+   then hands back that same list every time after. Sensors that aren't plugged in are skipped. */
 const MountTable& mountTable() {
     static const MountTable table = [] {
         MountTable t;
-        loc::RobotConfig cfg = loc::littleX();
+        loc::RobotConfig cfg = loc::robotConfig();
         t.fieldHalf = cfg.fieldHalf;
         for (const loc::DistanceSensorConfig& s : cfg.sensors) {
             pros::Distance* device = distanceSensorFor(s.name);
@@ -50,7 +56,10 @@ const MountTable& mountTable() {
     return table;
 }
 
-// Reading in inches, comparing in mm cause thats what it returns
+/* Reads one distance sensor and gives back how far away the wall is, in inches.
+   The sensor itself reports millimeters, so the checks are done in millimeters first.
+   Gives back -1 if the reading can't be trusted (error, too close, too far, or the sensor isn't sure).
+   It also hands back the raw millimeter reading and how sure the sensor was. */
 double readInches(pros::Distance& sensor, int& mm, int& conf, double maxRange = MAX_RANGE) {
     mm = sensor.get();
     conf = sensor.get_confidence();
@@ -61,14 +70,22 @@ double readInches(pros::Distance& sensor, int& mm, int& conf, double maxRange = 
     return inches;
 }
 
-// One sensor's wall reading, solved for the robot center on one axis.
+/* What one sensor's wall reading tells us about where the robot's center is,
+   along one direction (left/right or up/down the field). */
 struct WallReading {
-    bool isX;      // true hit a left/right wall, false = top/bottom
-    double solved; // robot center x or y, inches
-    double d;      // the reading in inches
+    bool isX;      /* true if it hit a left or right wall, false if it hit a top or bottom wall */
+    double solved; /* where that puts the robot's center along that direction, in inches */
+    double d;      /* the sensor's reading, in inches */
     const char* name;
 };
 
+/* Checks every distance sensor and works out where each one says the robot's center is.
+   Using where the robot thinks it is now, it figures out which wall each beam should hit and
+   how far away that wall should be. It skips a sensor if the beam hits the wall at too steep a
+   slant, if the robot's tracking says the sensor is past the wall, if the reading is bad, or if
+   it's the one sensor we were told to leave out. For the rest, it works backward from the reading
+   to where the robot's center must be. Gives back how many good readings it found.
+   If log is on, it prints each sensor's details to the computer. */
 int wallReadings(const lemlib::Pose& pose, WallReading out[MAX_MOUNTS], bool log = false,
                  const pros::Distance* skipSensor = nullptr) {
     const MountTable& table = mountTable();
@@ -83,27 +100,23 @@ int wallReadings(const lemlib::Pose& pose, WallReading out[MAX_MOUNTS], bool log
     for (int i = 0; i < table.count; i++) {
         const SensorMount& m = table.mounts[i];
         if (m.sensor == skipSensor) continue;
-        // sensor offset from robot center
         double dx = m.offX * cosT + m.offY * sinT;
         double dy = -m.offX * sinT + m.offY * cosT;
         double sx = pose.x + dx;
         double sy = pose.y + dy;
 
-        // beam direction 
         double a = t + m.angle * DEG_TO_RAD;
         double dirX = std::sin(a);
         double dirY = std::cos(a);
 
-        // which wall the beam should hit from the guessed pose 
         double tX = INFINITY, tY = INFINITY;
         if (dirX > 1e-9) tX = (FIELD_HALF - sx) / dirX;
         else if (dirX < -1e-9) tX = (-FIELD_HALF - sx) / dirX;
         if (dirY > 1e-9) tY = (FIELD_HALF - sy) / dirY;
         else if (dirY < -1e-9) tY = (-FIELD_HALF - sy) / dirY;
 
-        bool hitsXWall = tX < tY; // x = +-FIELD_HALF (left/right walls)
+        bool hitsXWall = tX < tY;
         double expected = hitsXWall ? tX : tY;
-        // angle between beam and the wall's normal
         double incidence = std::acos(std::fabs(hitsXWall ? dirX : dirY)) / DEG_TO_RAD;
 
         int mm, conf;
@@ -123,7 +136,6 @@ int wallReadings(const lemlib::Pose& pose, WallReading out[MAX_MOUNTS], bool log
             continue;
         }
 
-        // sensor position + d * beam direction = wall, solved for the robot center
         double solved;
         if (hitsXWall) {
             double wall = dirX > 0 ? FIELD_HALF : -FIELD_HALF;
@@ -138,6 +150,9 @@ int wallReadings(const lemlib::Pose& pose, WallReading out[MAX_MOUNTS], bool log
     return count;
 }
 
+/* Combines all the sensors' wall readings into one best guess of the robot's x and y.
+   Closer readings count for more, since the sensor is more accurate up close.
+   hasX / hasY say whether any sensor could see a wall in that direction at all. */
 void wallEstimate(double& x, bool& hasX, double& y, bool& hasY, bool log = false,
                   const pros::Distance* skipSensor = nullptr) {
     WallReading readings[MAX_MOUNTS];
@@ -156,31 +171,46 @@ void wallEstimate(double& x, bool& hasX, double& y, bool& hasY, bool log = false
     y = hasY ? ySum / yWeight : 0;
 }
 
-// Odom variance (in^2) added per inch driven. 0.01 = about 1 in of drift after 100 in.
+/* Settings for the background blending of wall readings into the robot's position.
+   "Unsure" numbers below are in square inches (an unsure-ness of 0.25 means about 0.5 inches off). */
+
+/* How much more unsure the tracking wheels get for every inch driven. 0.01 means about 1 inch
+   of drift after driving 100 inches. */
 constexpr double FUSE_Q_PER_INCH = 0.01;
-// Odom variance right after a reset (0.25 = sigma 0.5 in), and a cap so it can't grow forever.
+/* How unsure the tracking wheels are right after a reset (0.25 = about half an inch), and the
+   most unsure they're allowed to get, so it can't grow forever. */
 constexpr double FUSE_P_RESET = 0.25;
 constexpr double FUSE_P_MAX = 100.0;
-// Sensor noise: sigma = max(SENSOR_SIGMA_MIN, SENSOR_SIGMA_FRAC * reading). From the V5 spec:
-// +-15 mm below 200 mm, ~5% past that.
+/* How far off a distance sensor might be: the bigger of SENSOR_SIGMA_MIN inches or
+   SENSOR_SIGMA_FRAC times the reading. From the V5 spec sheet: about 15 mm up close
+   (under 200 mm), about 5% of the distance farther than that. */
 constexpr double SENSOR_SIGMA_MIN = 0.6;
 constexpr double SENSOR_SIGMA_FRAC = 0.05;
-// Skip a reading if it's more than this many sigmas from odom (robot/game object in the way).
+/* Ignore a reading if it disagrees with the tracking wheels by much more than we'd expect
+   (this many times the usual amount). That usually means a robot or game piece is in the way. */
 constexpr double FUSE_GATE_SIGMAS = 3.0;
-// Skip updates while turning faster than this; the reading lags and the beam sweeps the wall.
-constexpr double FUSE_MAX_TURN_RATE = 60.0; // deg/s
-// A pose jump bigger than this in one loop means someone called setPose; treat it as a reset.
+/* Don't use the sensors while turning faster than this (degrees per second). The reading lags
+   behind and the beam sweeps across the wall, so it can't be trusted. */
+constexpr double FUSE_MAX_TURN_RATE = 60.0;
+/* If the position jumps more than this many inches in one loop, someone set the position by hand,
+   so treat it like a fresh reset. */
 constexpr double FUSE_TELEPORT_IN = 5.0;
-// Sensors update about every 33 ms, so faster than this would reuse the same reading.
+/* How often the background loop runs, in milliseconds. The sensors only update about every 33 ms,
+   so running faster would just reuse the same reading. */
 constexpr int FUSE_LOOP_MS = 35;
 
-// Odom variance for x and y. Written by the fusion task and distanceReset().
+/* How unsure we are about the robot's x and y right now. Changed by the background blending
+   loop and by distanceReset(). */
 double fuseP[2] = {FUSE_P_RESET, FUSE_P_RESET};
 
 } // namespace
 
 bool poseFusionEnabled = true;
 
+/* Snaps the robot's position to what the distance sensors see on the walls.
+   If a heading is given, it sets that first. Then it takes a few sets of readings (35 ms apart),
+   averages them, and replaces x and/or y (whichever you asked for and a sensor could see).
+   One sensor can be left out. Gives back true if it changed anything, false if no sensor could help. */
 bool distanceReset(double heading, bool resetX, bool resetY, int samples, const pros::Distance* skipSensor) {
     if (!std::isnan(heading)) {
         lemlib::Pose now = chassis.getPose();
@@ -209,6 +239,17 @@ bool distanceReset(double heading, bool resetX, bool resetY, int samples, const 
     return true;
 }
 
+/* Starts a loop that runs in the background for the whole match and keeps gently correcting
+   the robot's position using the distance sensors.
+   Each loop (about every 35 ms):
+   - The farther the robot has driven, the less we trust the tracking wheels.
+   - If it's not turning fast, each wall reading pulls the position toward what the sensor saw.
+     The less we trust the wheels compared to the sensor, the harder it pulls. Readings that
+     disagree way too much are ignored (something is probably blocking the sensor).
+   - The correction is added on top of the newest position so no driving is lost, and it isn't
+     counted as distance driven.
+   It shows how hard each direction was pulled and how unsure it is on the brain screen, and prints
+   details to the computer about every half second. Turn it off with poseFusionEnabled. */
 void startPoseFusion() {
     pros::Task fusion([]() {
         lemlib::Pose last = chassis.getPose();
@@ -216,9 +257,8 @@ void startPoseFusion() {
         while (true) {
             pros::delay(FUSE_LOOP_MS);
             lemlib::Pose pose = chassis.getPose();
-            bool log = loops++ % 15 == 0; // terminal details every ~0.5 s
+            bool log = loops++ % 15 == 0;
 
-            // predict: the farther odom has driven since the last fix, the less we trust it
             double moved = std::hypot(pose.x - last.x, pose.y - last.y);
             for (double& p : fuseP) {
                 if (moved > FUSE_TELEPORT_IN) p = FUSE_P_RESET;
@@ -226,13 +266,12 @@ void startPoseFusion() {
             }
             last = pose;
 
-            double gain[2] = {-1, -1}; // last K used per axis, -1 
+            double gain[2] = {-1, -1};
             bool turningFast = std::fabs(imu.get_gyro_rate().z) > FUSE_MAX_TURN_RATE;
             if (poseFusionEnabled && !turningFast) {
                 WallReading readings[MAX_MOUNTS];
                 int count = wallReadings(pose, readings, log);
 
-                // update
                 double fused[2] = {pose.x, pose.y};
                 for (int i = 0; i < count; i++) {
                     int axis = readings[i].isX ? 0 : 1;
@@ -250,13 +289,12 @@ void startPoseFusion() {
                     if (log) std::printf("  %s: innov %.2f  K %.3f\n", readings[i].name, innovation, k);
                 }
 
-                // apply as a nudge on top of the latest pose so odom motion since `pose` isn't lost
                 double nudgeX = fused[0] - pose.x;
                 double nudgeY = fused[1] - pose.y;
                 if (nudgeX != 0 || nudgeY != 0) {
                     lemlib::Pose now = chassis.getPose();
                     chassis.setPose(now.x + nudgeX, now.y + nudgeY, now.theta);
-                    last.x += nudgeX; // our own nudge isn't travel
+                    last.x += nudgeX;
                     last.y += nudgeY;
                 }
             }
@@ -270,13 +308,15 @@ void startPoseFusion() {
     });
 }
 
+/* Starts a loop in the background that keeps showing where the distance sensors think the robot
+   is (x and y) on the brain screen, about 20 times a second. It doesn't move the robot.
+   About every half second it also prints each sensor's details to the computer. Handy for testing. */
 void startWallEstimatePrinter() {
     pros::Task printer([]() {
         int loops = 0;
         while (true) {
             double x, y;
             bool hasX, hasY;
-            // per-sensor details to the terminal every ~0.5 s
             wallEstimate(x, hasX, y, hasY, loops % 10 == 0);
             loops++;
 

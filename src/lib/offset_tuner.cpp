@@ -1,22 +1,25 @@
-// Distance sensor offset tuner. Put the robot's center (the tracking center LemLib uses, not
-// necessarily the middle of the frame) exactly at the pose you pass in, square to the walls. For the
-// selected sensor it works out what offset would make the reading put the robot exactly there.
-//
-// Run it by calling offsetTuner(x, y, heading) from opcontrol() (like spinTest()), e.g.
-// offsetTuner(0, 48, 90) with the robot on the y = 48 tile line facing the right wall. Pick a pose
-// that puts each sensor you want to tune close to its wall (under ~30 in): the readings are much
-// more accurate there. Controller:
-//   A   next sensor
-//   B   exit; prints the table with the new offsets to the terminal
-//
-// With the robot square, only the offset along the beam changes the answer (forward for front/back
-// sensors, right for side sensors), so that's the one it calculates. Which wall each beam hits is
-// worked out from the pose and the configured offsets, the same way distance_reset.cpp does it.
-//
-// The math is the same as distance_reset.cpp, run backwards: robot position + sensor offset +
-// reading * beam direction = wall, solved for the offset instead of the robot's center. Starting
-// values come from include/localization/robot_config.hpp. Copy the results into littleX() there;
-// the UKF, distanceReset() and this tuner all read it.
+/* Distance sensor offset tuner.
+   Each distance sensor sits somewhere on the robot, a little forward/back and left/right of the
+   robot's center. The robot needs to know exactly where, or its wall readings will be off. This
+   tool measures that for you.
+
+   How to use it:
+   1. Place the robot so its center (the point the tracking uses, not always the middle of the
+      frame) sits exactly at a known spot on the field, lined up straight with the walls.
+   2. Call offsetTuner(x, y, heading) from driver control, for example offsetTuner(0, 48, 90)
+      with the robot on the 48-inch tile line facing the right wall.
+   3. Try to have each sensor you are tuning close to its wall (under about 30 inches).
+      Readings are much more accurate up close.
+   Controller buttons: A = go to the next sensor, B = quit and print the new numbers to the computer.
+
+   When the robot is lined up straight, only the distance along the sensor's beam matters
+   (forward/back for front and back sensors, left/right for side sensors), so that is the one
+   number it works out for each sensor.
+
+   It uses the same math as distance_reset.cpp, just backwards: instead of using the known sensor
+   position to find the robot, it uses the known robot position to find the sensor. Starting
+   numbers come from robotConfig() in main.cpp. Copy the results back into the sensor table there,
+   since the position tracker, distanceReset() and this tool all use it. */
 
 #include <cmath>
 #include <cstdio>
@@ -24,28 +27,30 @@
 #include "localization/robot_config.hpp"
 #include "robot.h"
 
+/* True while this tool is running. Other code checks it so it doesn't write over the controller screen. */
 bool tuningToolActive = false;
 
 namespace {
 
-constexpr int kAverageLoops = 50; // ~1 s of readings (the sensor refreshes every ~33 ms)
+constexpr int kAverageLoops = 50; /* averages about 1 second of readings (the sensor updates about every 33 ms) */
 constexpr double DEG_TO_RAD = M_PI / 180.0;
-constexpr double kMaxIncidenceDeg = 35.0; // same as MAX_INCIDENCE_DEG in distance_reset.cpp
+constexpr double kMaxIncidenceDeg = 35.0; /* if the beam hits the wall more slanted than this, don't trust it. Same as MAX_INCIDENCE_DEG in distance_reset.cpp */
 
+/* The answer for one sensor: the new number, which wall it hit, and how much to trust it. */
 struct Solution {
     bool valid = false;
-    bool isForward = false; // which offset was calculated
-    bool hitsXWall = false; // true: left/right wall, false: top/bottom wall
+    bool isForward = false; /* true = it worked out the forward/back number, false = the left/right number */
+    bool hitsXWall = false; /* true = beam hits the left or right wall, false = the top or bottom wall */
     double offset = 0;
-    double expected = 0;    // reading the configured offsets predict, inches
-    double incidence = 0;   // beam angle off square to the wall, degrees
+    double expected = 0;    /* what the sensor should read with the current numbers, in inches */
+    double incidence = 0;   /* how slanted the beam hits the wall, in degrees (0 = straight on) */
 };
 
-// The offset that puts the robot's center exactly at (x, y) for reading d (inches) at heading
-// headingDeg. Robot frame: +right, +forward; heading clockwise from +Y (LemLib).
-//   left/right wall:  wall = x + (right*cos t + forward*sin t)   + d*dirX
-//   top/bottom wall:  wall = y + (-right*sin t + forward*cos t)  + d*dirY
-// Solved for whichever offset the heading makes count (the other one stays as configured).
+/* Works out where the sensor must be on the robot so that its reading (d, in inches) matches
+   the robot sitting exactly at (x, y) facing headingDeg.
+   First it figures out which wall the beam is pointing at and what the reading should be.
+   Then it solves for the one sensor position number that matters at this angle
+   (forward/back or left/right), keeping the other one as it is now. */
 Solution solveOffset(const loc::DistanceSensorConfig& s, double d, double x, double y, double headingDeg,
                      double fieldHalf) {
     Solution out;
@@ -54,7 +59,6 @@ Solution solveOffset(const loc::DistanceSensorConfig& s, double d, double x, dou
     double a = t + s.angleDeg * DEG_TO_RAD;
     double dirX = std::sin(a), dirY = std::cos(a);
 
-    // Which wall the beam hits, from the pose and the configured offsets.
     double sx = x + s.right * c + s.forward * sn;
     double sy = y - s.right * sn + s.forward * c;
     double tX = INFINITY, tY = INFINITY;
@@ -65,11 +69,10 @@ Solution solveOffset(const loc::DistanceSensorConfig& s, double d, double x, dou
     out.hitsXWall = tX < tY;
     out.expected = out.hitsXWall ? tX : tY;
     out.incidence = std::acos(std::fmin(1.0, std::fabs(out.hitsXWall ? dirX : dirY))) / DEG_TO_RAD;
-    if (!(out.expected > 0)) return out; // pose puts the sensor past the wall
+    if (!(out.expected > 0)) return out;
 
     double rhs = out.hitsXWall ? (dirX > 0 ? fieldHalf : -fieldHalf) - d * dirX - x
                                : (dirY > 0 ? fieldHalf : -fieldHalf) - d * dirY - y;
-    // rhs = (x wall)  right*c + forward*sn      (y wall)  -right*sn + forward*c
     double rightCoef = out.hitsXWall ? c : -sn;
     double forwardCoef = out.hitsXWall ? sn : c;
     if (std::fabs(forwardCoef) >= std::fabs(rightCoef)) {
@@ -83,19 +86,25 @@ Solution solveOffset(const loc::DistanceSensorConfig& s, double d, double x, dou
     return out;
 }
 
-} // namespace
+} /* namespace */
 
+/* The main tuning screen. Reads the chosen distance sensor over and over, averages about a
+   second of readings, and shows the new sensor position on the controller and brain screen.
+   A switches sensors, B quits. When you quit it prints a table of all sensors with the new
+   numbers filled in, ready to paste into robotConfig() in main.cpp.
+   Marks on the controller: "!" means the reading is farther than the sensor's useful range,
+   "/" means the beam hits the wall too slanted to trust (those readings are not saved). */
 void offsetTuner(double x, double y, double headingDeg) {
-    loc::RobotConfig cfg = loc::littleX();
+    loc::RobotConfig cfg = loc::robotConfig();
     int count = (int)cfg.sensors.size();
     if (count == 0) return;
 
     headingDeg = std::fmod(headingDeg, 360.0);
     if (headingDeg < 0) headingDeg += 360.0;
 
-    tuningToolActive = true; // pauses the controller pose line
+    tuningToolActive = true;
     int sensor = 0;
-    Solution best[16]; // last solution per sensor, for the table at the end
+    Solution best[16];
 
     double history[kAverageLoops] = {};
     int historyCount = 0, historyNext = 0;
@@ -112,7 +121,6 @@ void offsetTuner(double x, double y, double headingDeg) {
             historyCount = historyNext = 0;
         }
 
-        // Read and average the selected sensor.
         loc::DistanceSensorConfig& s = cfg.sensors[sensor];
         pros::Distance* device = distanceSensorFor(s.name);
         int mm = device ? device->get() : PROS_ERR;
@@ -133,10 +141,10 @@ void offsetTuner(double x, double y, double headingDeg) {
         bool steep = sol.incidence > kMaxIncidenceDeg;
         if (sol.valid && !steep && sensor < 16) best[sensor] = sol;
         double current = sol.isForward ? s.forward : s.right;
-        // ! = past this sensor's maxRange, / = beam too far off square to trust
         const char* warn = steep ? "/" : d > s.maxRange ? "!" : " ";
 
-        // The controller drops prints sent less than ~50 ms apart, so update one line at a time.
+        /* The controller ignores screen updates sent closer than about 50 ms apart,
+           so only one line is updated at a time. Don't speed this up. */
         if (now - lastPrint >= 60) {
             lastPrint = now;
             if (printLine == 0) {
@@ -163,8 +171,8 @@ void offsetTuner(double x, double y, double headingDeg) {
         pros::delay(20);
     }
 
-    std::printf("\n--- offsets from pose (%.2f, %.2f, %.1f): paste into littleX() in "
-                "include/localization/robot_config.hpp ---\n", x, y, headingDeg);
+    std::printf("\n--- offsets from pose (%.2f, %.2f, %.1f): paste into the sensor table in "
+                "robotConfig(), src/main.cpp ---\n", x, y, headingDeg);
     for (int i = 0; i < count; i++) {
         loc::DistanceSensorConfig& s = cfg.sensors[i];
         bool tuned = i < 16 && best[i].valid;

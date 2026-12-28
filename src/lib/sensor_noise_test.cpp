@@ -1,15 +1,18 @@
-// Distance sensor noise test. Park the robot (completely still) with the sensors facing walls,
-// press A, and it records ~5 s of readings from every sensor at once. For each sensor it shows
-// the average reading and the spread (standard deviation, sigma).
-//
-// Do it at a few distances (close ~10 in, middle ~30 in, far ~60 in), then use the numbers for
-// distSigmaMin / distSigmaFrac in include/localization/robot_config.hpp. The filter currently
-// assumes sigma = max(distSigmaMin, distSigmaFrac * reading) = max(0.6 in, 5% of the reading).
-//
-// Run it by calling sensorNoiseTest() from opcontrol(). Controller:
-//   A   measure (keep the robot still for 5 s)
-//   X   forget the runs so far
-//   B   exit; prints every run and a suggested distSigmaMin / distSigmaFrac to the terminal
+/* Distance sensor noise test: finds out how much each distance sensor's readings jump around.
+
+   Park the robot (completely still) with the sensors facing walls and press A. It records about
+   5 seconds of readings from every sensor at once. For each sensor it shows the average reading
+   and how much the readings jumped around (called "sigma" on screen, in inches).
+
+   Do this at a few distances (close ~10 in, middle ~30 in, far ~60 in), then use the numbers for
+   distSigmaMin and distSigmaFrac in include/localization/robot_config.hpp. Right now the position
+   tracker assumes a sensor can be off by the bigger of distSigmaMin (0.6 in) or
+   distSigmaFrac (5%) of the reading.
+
+   To run it, call sensorNoiseTest() from opcontrol(). Controller buttons:
+     A   measure (keep the robot still for 5 s)
+     X   forget the runs so far
+     B   quit; prints every run and suggested distSigmaMin / distSigmaFrac values to the computer */
 
 #include <algorithm>
 #include <cmath>
@@ -21,17 +24,21 @@
 
 namespace {
 
-constexpr int kSampleMs = 40; // sensors refresh about every 33 ms; 40 avoids counting one reading twice
-constexpr int kSamples = 125; // 5 s
+constexpr int kSampleMs = 40; /* ms between readings. Sensors update about every 33 ms, so 40 avoids counting one reading twice. */
+constexpr int kSamples = 125; /* readings per run (125 x 40 ms = 5 seconds) */
 constexpr int kMaxSensors = 8;
 constexpr int kMaxRuns = 40;
-// Runs closer than this set distSigmaMin; farther ones set distSigmaFrac.
+/* Runs closer than this many inches are used to suggest distSigmaMin; farther ones suggest distSigmaFrac. */
 constexpr double kCloseIn = 12;
 
+/* Keeps a running tally of one sensor's readings during a run: how many, how many were bad,
+   the average, the smallest and biggest, and how sure the sensor was on average. */
 struct Stats {
     int n = 0, invalid = 0;
     double mean = 0, m2 = 0, min = 1e9, max = 0, confSum = 0;
-    void add(double v, int conf) { // Welford's running mean and variance
+    /* Adds one reading to the tally. Uses a standard trick (Welford's method) that updates the
+       average and the jump-around amount one reading at a time, without storing every reading. */
+    void add(double v, int conf) {
         n++;
         double delta = v - mean;
         mean += delta / n;
@@ -40,15 +47,19 @@ struct Stats {
         max = std::max(max, v);
         confSum += conf;
     }
+    /* Gives back how much the readings jumped around, in inches (0 if there's only one reading). */
     double sigma() const { return n > 1 ? std::sqrt(m2 / (n - 1)) : 0; }
 };
 
+/* The finished results for one sensor from one measuring run. */
 struct Run {
     const char* name;
     double mean, sigma, min, max, conf;
     int n, invalid;
 };
 
+/* Prints one run's results to the computer, next to how far off the position tracker
+   currently assumes that sensor could be at that distance, so you can compare. */
 void printRun(const Run& r, const loc::Tuning& t) {
     double assumed = std::max(t.distSigmaMin, t.distSigmaFrac * r.mean);
     std::printf("  %-6s mean %6.2f in  sigma %6.3f in (%4.2f%%)  min %6.2f  max %6.2f  conf %4.1f  n %3d  "
@@ -58,8 +69,15 @@ void printRun(const Run& r, const loc::Tuning& t) {
 
 } // namespace
 
+/* The noise test itself (see the top of this file for how to use it).
+   Waits for button presses. Each time A is pressed, it reads every sensor for about 5 seconds,
+   then shows each sensor's average and jump-around amount on the brain screen, the controller
+   (first three sensors, with a "!" if the average is past that sensor's max range), and the computer.
+   Pressing B (even mid-measurement) quits. On quitting, it prints a summary of every run and the
+   worst numbers it saw up close and far away, as suggestions for distSigmaMin / distSigmaFrac.
+   While it runs, the controller stops showing the robot's position so the test can use the screen. */
 void sensorNoiseTest() {
-    loc::RobotConfig cfg = loc::littleX();
+    loc::RobotConfig cfg = loc::robotConfig();
     loc::Tuning tuning;
     int count = std::min((int)cfg.sensors.size(), kMaxSensors);
     pros::Distance* devices[kMaxSensors] = {};
@@ -68,7 +86,7 @@ void sensorNoiseTest() {
     Run runs[kMaxRuns];
     int runCount = 0;
 
-    tuningToolActive = true; // pauses the controller pose line
+    tuningToolActive = true;
     controller.clear();
     pros::delay(60);
     controller.print(0, 0, "NOISE TEST     ");
@@ -88,7 +106,6 @@ void sensorNoiseTest() {
             continue;
         }
 
-        // ---- measure
         Stats stats[kMaxSensors];
         bool aborted = false;
         for (int k = 0; k < kSamples && !aborted; k++) {
@@ -109,7 +126,6 @@ void sensorNoiseTest() {
         }
         if (aborted) break;
 
-        // ---- results
         std::printf("\nnoise test run:\n");
         char sigmaLine[48] = "sigma in:", pctLine[48] = "% of dist:";
         int shown = 0;
@@ -125,16 +141,14 @@ void sensorNoiseTest() {
                 std::printf("  %-6s no reading (%d invalid)\n", name, s.invalid);
             }
 
-            // Brain: one short entry per sensor, by first letter.
             char entry[16];
             std::snprintf(entry, sizeof(entry), usable ? " %c %.3f" : " %c --", name[0], s.sigma());
             std::strncat(sigmaLine, entry, sizeof(sigmaLine) - std::strlen(sigmaLine) - 1);
             std::snprintf(entry, sizeof(entry), usable ? " %c %.2f" : " %c --", name[0], 100 * s.sigma() / s.mean);
             std::strncat(pctLine, entry, sizeof(pctLine) - std::strlen(pctLine) - 1);
 
-            // Controller: one line per sensor (first three), e.g. "front 45.2 s0.08".
             if (shown < 3) {
-                pros::delay(60); // the controller drops prints sent closer than ~50 ms
+                pros::delay(60); /* don't remove: the controller ignores screen updates sent less than ~50 ms apart */
                 bool pastRange = usable && s.mean > cfg.sensors[i].maxRange;
                 if (usable) controller.print(shown, 0, "%-5.5s%5.1f s%.2f%s", name, s.mean, s.sigma(), pastRange ? "!" : " ");
                 else controller.print(shown, 0, "%-5.5s no read   ", name);
@@ -145,7 +159,6 @@ void sensorNoiseTest() {
         screenPrint(6, "%s", pctLine);
     }
 
-    // ---- summary
     std::printf("\n--- sensor noise test: %d runs ---\n", runCount);
     for (int i = 0; i < runCount; i++) printRun(runs[i], tuning);
 
