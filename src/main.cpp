@@ -439,7 +439,7 @@ float cascadeDownSpeed(){
    rubber bands can't pop it up. Anywhere higher, it stops and the motor brake holds it in place. */
 void cascadeIdle() {
     if (getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN) cascade.move(-CASCADE_HOLD_DOWN_POWER);
-    else cascade.move(0);
+    else cascade.brake();
 }
 /* Driver control. Runs when the driver period starts (or right after initialize() when not on a field).
    It first clears autonRunning, since the field cuts off the auton at 15 seconds before the
@@ -544,6 +544,7 @@ void opcontrol() {
         else{
             if(!L1Bool)
                 cascadeIdle();
+            toggleMotor.brake();
         }
         
         
