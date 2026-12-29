@@ -112,7 +112,6 @@ pros::Distance* distanceSensorFor(const char* name) {
         if (std::strcmp(name, e.cfg.name) == 0) return e.device;
     return nullptr;
 }
-/* ===================================================================================================== */
 
 /* The cascade (lift): two 11-watt motors and a rotation sensor. */
 pros::MotorGroup cascade ({16, -15}, pros::v5::MotorGears::blue);
@@ -529,6 +528,7 @@ void opcontrol() {
         if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B)){
             stopCascadeMove();
             cascade.move(127);
+            toggleMotor.move(-127);
         }
         else if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)){
             /*stopCascadeMove();
@@ -539,6 +539,7 @@ void opcontrol() {
                 cascadeIdle(); // at the bottom: push down gently so it stays there
             }*/
            cascade.move(-127);
+           toggleMotor.move(127);
         }
         else{
             if(!L1Bool)
