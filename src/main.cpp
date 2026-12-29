@@ -539,7 +539,7 @@ void opcontrol() {
                 cascadeIdle(); // at the bottom: push down gently so it stays there
             }*/
            cascade.move(-127);
-        //    toggleMotor.move(127);
+            toggleMotor.move(127);
         }
         else{
             if(!L1Bool)
