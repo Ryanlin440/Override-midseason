@@ -505,18 +505,18 @@ void opcontrol() {
 
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_L2)){
             wedgeBool = !wedgeBool;
-            if(toucherRightBool || toucherLeftBool) wedgeBool = false;
+            // if(toucherRightBool || toucherLeftBool) wedgeBool = false;
             wedge.set_value(wedgeBool);
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_Y)){
             toucherRightBool = !toucherRightBool;
-            if(wedgeBool) toucherRightBool = false;
+            // if(wedgeBool) toucherRightBool = false;
             toucherRight.set_value(toucherRightBool);
             
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_RIGHT)){
             toucherLeftBool = !toucherLeftBool;
-            if(wedgeBool) toucherLeftBool = false;
+            // if(wedgeBool) toucherLeftBool = false;
             toucherLeft.set_value(toucherLeftBool);
         }
         if(controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_LEFT)){
@@ -530,7 +530,7 @@ void opcontrol() {
             cascade.move(127);
             toggleMotor.move(-127);
         }
-        else if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)){
+        else if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2)){//down
             /*stopCascadeMove();
             // Only allow reverse if it is above 0
             if (cascadePos > 0.011) {
@@ -539,12 +539,13 @@ void opcontrol() {
                 cascadeIdle(); // at the bottom: push down gently so it stays there
             }*/
            cascade.move(-127);
-           toggleMotor.move(127);
+        //    toggleMotor.move(127);
         }
         else{
             if(!L1Bool)
                 cascadeIdle();
-            toggleMotor.brake();
+            if(autoToggleEnabled)
+                toggleMotor.brake();
         }
         
         
@@ -667,7 +668,7 @@ void manualToggle() {
         // gaveUp=true;
     } else if (manual) {
         manual = false;
-        toggleMotor.move(0);
+        toggleMotor.brake();
         autoToggleEnabled = true;
     }
 }
@@ -756,7 +757,7 @@ void startAutoToggle() {
 
             if (!objectPresent) {
                 gaveUp = false;
-                if (state != State::Idle) toggleMotor.move_velocity(0);
+                if (state != State::Idle) toggleMotor.brake();
                 state = State::Idle;
             }
 
@@ -764,7 +765,7 @@ void startAutoToggle() {
                 case State::Idle:
                     if (objectPresent && !gaveUp) {
                         if (seesOurs) {
-                            toggleMotor.move_velocity(0);
+                            toggleMotor.brake();
                         } else {
                             pros::delay(200);
                             state = State::Search;
@@ -776,13 +777,13 @@ void startAutoToggle() {
                 case State::Search:
                     toggleMotor.move_velocity(searchRpm);
                     if (seesOurs) {
-                        toggleMotor.move_velocity(0);
+                        toggleMotor.brake();
                         stopPos = toggleMotor.get_position();
                         stopTime = now;
                         notOursSince = 0;
                         state = State::Done;
                     } else if (now - stateStart > kMaxSpinMs) {
-                        toggleMotor.move_velocity(0);
+                        toggleMotor.brake();
                         gaveUp = true;
                         state = State::Idle;
                     }
