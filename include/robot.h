@@ -304,6 +304,13 @@ void openClaw(int lowerMs, bool async);
 /* The autonomous routes (in autons.cpp). */
 void SkillsAuton();
 void NearOneStack();
+void FarOneStack();
+void NearTwoStack();
+void FarTwoStack();
+void NearAWP();
+void FarAWP();
+void NearWallPinsMiddleStack();
+void FarWallPinsMiddleStack();
 void skillsDriver();
 
 void hueIsRed();

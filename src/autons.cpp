@@ -240,7 +240,7 @@ void openClaw(int lowerMs = 450, bool async =true) {
    background, so the robot can start its next drive right away. */
 void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, int timeoutMs = 500) {
     constexpr int    GRAB_DIST_MM = 50; /* close right away if the stack is this close (mm) */
-    constexpr double CLAW_CLOSE_MS = 40; /* how long the claw takes to close (ms) */
+    constexpr double CLAW_CLOSE_MS = 70; /* how long the claw takes to close (ms) */
     constexpr int    PREDICT_MAX_MM = 304; /* only guess ahead when the stack is within about 12 inches */
     constexpr double MIN_APPROACH = 0.05; /* speeds slower than this are just sensor jitter */
 
@@ -539,9 +539,9 @@ void diagonalFarSide(){
     openClaw(400);
 }
 
-/* Scoring middle stack */
+/* Grabbing middle stack */
 
-void middleNearSide(){
+void getMiddleStackNearSide(){
     /* Clearing to get alligned for diagonals */
     chassis.turnToPoint(-47, 0, 500, {.forwards=false});
     chassis.moveToPoint(-47, 0, 500, {.forwards=false});
@@ -550,6 +550,24 @@ void middleNearSide(){
     chassis.turnToPoint(-30, 0, 1000);
     chassis.moveToPoint(-30, 0, 1000);
     closeClawSearching(stack1Middle);
+}
+
+void getMiddleStackFarSide(){
+    /* Clearing to get alligned for diagonals */
+    chassis.turnToPoint(0, -47, 500, {.forwards=false});
+    chassis.moveToPoint(0, -47, 500, {.forwards=false});
+
+    /* Grab the middle stack */
+    chassis.turnToPoint(0, -30, 1000);
+    chassis.moveToPoint(0, -30, 1000);
+    closeClawSearching(stack1Middle);
+}
+
+/* Rest of AWP Route */
+
+void middleNearSide(){
+    // Grabbing middle
+    getMiddleStackNearSide();
 
     // Get to middle by swinging so we can rotate 90 degress.
     chassis.moveToPoint(-10, -5, 1000);
@@ -591,14 +609,8 @@ void middleNearSide(){
 }
 
 void middleFarSide(){
-    /* Clearing to get alligned for diagonals */
-    chassis.turnToPoint(0, -47, 500, {.forwards=false});
-    chassis.moveToPoint(0, -47, 500, {.forwards=false});
-
-    /* Grab the middle stack */
-    chassis.turnToPoint(0, -30, 1000);
-    chassis.moveToPoint(0, -30, 1000);
-    closeClawSearching(stack1Middle);
+    // Grabbing middle
+    getMiddleStackFarSide();
 
     // Get to middle by swinging so we can rotate 90 degress.
     chassis.moveToPoint(-5, -10, 1000);
@@ -703,8 +715,8 @@ void spinMoveReverse(double height){
 
 /* Drives to the middle goal and scores what the claw is holding. */
 void scoreMiddle(){
-    chassis.turnToPoint(-2, -2, 1000);
-    chassis.moveToPoint(-2, -2, 2000, {}, false);
+    chassis.turnToPoint(0, 0, 1000);
+    chassis.moveToPoint(0, 0, 2000, {.earlyExitRange = 2}, false);
     openClaw();
 }
 
@@ -767,6 +779,48 @@ void FarAWP() {
     chassis.setPose(0, -63, 0);
     wallPinMovementFarSide(true);
     middleFarSide();
+}
+
+/* Wall Pins + Middle Stack */
+
+void NearWallPinsMiddleStack() {
+    /* starting spot */
+    clawBool=true;
+    claw.set_value(clawBool);
+    chassis.setPose(-63, 0, 90);
+    wallPinMovementNearSide(true);
+    getMiddleStackNearSide();
+
+    /* Score the middle stack */
+    scoreMiddle();
+
+    /* Go to a more favroable position for Driver*/
+    chassis.turnToPoint(-47, 0, 1000, {.forwards = false});
+    chassis.moveToPoint(-47, 0, 1000, {.forwards = false});
+
+    /* Turn to face the alliance goal */
+    chassis.turnToPoint(-47, -22, 1000);
+    chassis.arcade(0, 0);
+}
+
+void FarWallPinsMiddleStack(){
+    /* starting spot */
+    clawBool=true;
+    claw.set_value(clawBool);
+    chassis.setPose(0, -63, 0);
+    wallPinMovementFarSide(true);
+    getMiddleStackFarSide();
+
+    /* Score the middle stack */
+    scoreMiddle();
+
+    /* Go to a more favroable position for Driver*/
+    chassis.turnToPoint(0, -47, 1000, {.forwards = false});
+    chassis.moveToPoint(0, -47, 1000, {.forwards = false});
+
+    /* Turn to face the alliance goal */
+    chassis.turnToPoint(-22, -47, 1000);
+    chassis.arcade(0, 0);
 }
 
 /* Skills Autonomous Route */

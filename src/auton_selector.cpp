@@ -28,8 +28,16 @@ struct AutonRoute {
 AutonRoute autons[] = {
     {"Driver", nullptr},
     {"Skills Driver", skillsDriver},
-    {"NearSide Auton", NearOneStack},
     {"Skills Auton", SkillsAuton},
+    {"Near 1 Stack", NearOneStack},
+    {"Far 1 Stack", FarOneStack},
+    {"Near 2 Stack", NearTwoStack},
+    {"Far 2 Stack", FarTwoStack},
+    {"Near AWP", NearAWP},
+    {"Far AWP", FarAWP},
+    {"Near Middle", NearWallPinsMiddleStack},
+    {"Far Middle", FarWallPinsMiddleStack},
+    
     {"Testing", testing},
 };
 constexpr int autonCount = sizeof(autons) / sizeof(autons[0]);
