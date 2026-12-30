@@ -277,8 +277,8 @@ void initialize() {
     cascade.set_brake_mode_all(pros::MotorBrake::hold);
 
 
-    toggleSensor.set_led_pwm(50);
-    pros::delay(200);
+    toggleSensor.set_led_pwm(70);
+    pros::delay(300);
     toggleSensor.set_integration_time(opticalRefreshRate);
     toggleSensor.disable_gesture();
     toggleMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);

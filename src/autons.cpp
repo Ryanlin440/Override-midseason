@@ -886,43 +886,30 @@ void SkillsAuton() {
 
     /* End of far side auton */
 
-    
+
 
 
 
     // Go middle
-    chassis.turnToPoint(20, -2, 500);
-    chassis.moveToPoint(20, -2, 2000, {.minSpeed = 127});
+    chassis.turnToPoint(15, 0, 500);
+    chassis.moveToPoint(15, 0, 2000, {.minSpeed = 127});
 
-    chassis.turnToPoint(0, 0, 1000, {.minSpeed = 127});
-    chassis.moveToPoint(0, 0, 1000, {.minSpeed = 127}, false);
-    openClaw();
+    chassis.turnToPoint(23.5, 23.5, 1000);
+    chassis.moveToPoint(23.5, 23.5, 1000, {.earlyExitRange=5});
+    closeClawSearching(stack1Middle);
 
-    return;
+    scoreMiddle();
 
-//     //saving time delete after
-//     chassis.setPose(2.41,-6.18, 270);
-//     chassis.turnToPoint(7, 7, 1000, {.forwards = false});
-//     chassis.moveToPoint(7, 7, 1000, {.forwards = false});
-//     /* grab the first stack */
-//     chassis.turnToPoint(36, 36, 1000, {}, false);
-//     chassis.moveToPoint(23.5, 23.5, 1000, {.earlyExitRange = 10});
-//     closeClawSearching(stack1Middle+2, 0, 2000);
+    chassis.turnToPoint(23.5, 23.5, 1000, {.forwards=false});
+    chassis.moveToPoint(23.5, 23.5, 1000, {.forwards=false});
 
-//     scoreMiddle();
+    chassis.turnToPoint(47, 47, 1000);
+    chassis.moveToPoint(47, 47, 1000, {.earlyExitRange=5});
+    closeClawSearching(stack2Middle);
 
-//     chassis.moveToPoint(10, 10, 1000, {.forwards = false});
+    scoreMiddle();
 
-//     /* grab the second stack (skipped) */
-//     chassis.turnToPoint(36, 36, 1000, {}, false);
-//     chassis.moveToPoint(36, 36, 2000);
-//     pros::delay(10000);
-//     closeClawSearching(stack2Middle+2);
-
-//     scoreMiddle();
-
-//     chassis.arcade(0, 0);
-//     pros::delay(10);
+    chassis.arcade(0, 0);
 }
 
 /* ---------------------------------------------------------------------------
