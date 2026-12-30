@@ -109,7 +109,6 @@ extern lemlib::ExpoDriveCurve steer_curve;
 extern pros::MotorGroup cascade;
 extern pros::Rotation cascade_sensor;
 extern lemlib::PID cascade_pid;
-//void moveCascadeTo(double target);
 /* Moves the cascade (lift) to a height in inches. Normally it runs in the background so the
    robot can drive at the same time. A newer lift command cancels an older one. */
 void moveCascadeTo(double target, int timeoutMs = 2000, bool async = true);
@@ -295,8 +294,6 @@ void ukfDumpRecording();
    open space behind it. Then use tools/ukf_tool fit on the log. */
 void ukfCalibration();
 
-/* Closes the claw and lifts. (Not built anywhere right now.) */
-void closeClaw(int timeoutMs, double cascadeLift, int liftDelayMs);
 /* Lowers the lift, opens the claw to let go, then sends the lift back to the bottom. */
 void openClaw(int lowerMs, bool async);
 

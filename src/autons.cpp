@@ -9,7 +9,6 @@
 #include <atomic>
 #include <cmath>
 
-
 /* ---------------------------------------------------------------------------
    Heights and settings
    --------------------------------------------------------------------------- */
@@ -17,7 +16,6 @@
 /* Extra height (inches) added on top of every stack height below, so the claw clears the stack
    before dropping. An older note said to tune this between 2 and 4 inches. */
 double heightClearance = 10;
-int waitTimeClearingMatchloader = 200;
 
 /* Lift heights (inches) for scoring at each goal. "justPin" = an empty goal with just the pin,
    "stack1" = one stack already on it, and so on. */
@@ -42,7 +40,6 @@ double stack1Middle = 14.414 + heightClearance;
 double stack2Middle = 20.110 + heightClearance;
 double stack3Middle = 24.581 + heightClearance;
 double stack4Middle = 30.453 + heightClearance;
-
 
 /* ---------------------------------------------------------------------------
    Helpers for the lift (cascade), claw and toggle
@@ -167,7 +164,6 @@ static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
 void moveCascadeTo(double targetInches, int timeoutMs, bool async) {
     uint32_t me = ++cascadeOwner;
     ++cascadeMovesRunning;
-    // targetInches+=5;//prob remov this 
     if (async) {
         pros::Task moveTask([=]() {
             runCascadeMove(targetInches, timeoutMs, me);
@@ -209,7 +205,7 @@ void openClaw(int lowerMs = 450, bool async =true) {
     else {
         moveCascadeTo(0, 2000, false);
     }
-    
+
 };
 
 /* Grabs a stack. First waits for the robot to finish its current drive. Then creeps forward
@@ -278,7 +274,7 @@ void toggleAuto(int timeoutMs = 1000) {
 }
 
 /* ---------------------------------------------------------------------------
-   Pieces of the routes that get used more than once 
+   Pieces of the routes that get used more than once
    --------------------------------------------------------------------------- */
 
 /* Opening movement for all autonomouses */
@@ -307,7 +303,6 @@ void wallPinMovementNearSide(bool splitScore = true){
     /* grab the wall stack */
     chassis.swingToHeading(260, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
     closeClawReg();
-    
 
     /* back up and raise the lift */
     chassis.turnToPoint(-47, -10, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
@@ -318,8 +313,6 @@ void wallPinMovementNearSide(bool splitScore = true){
     chassis.turnToPoint(-47, -17, 500, {.minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(-47, -17, 1000, {}, false);
     openClaw(250);
-    
-
 
     /* ---------- Resetting ---------- */
 
@@ -344,7 +337,7 @@ void wallPinMovementNearSide(bool splitScore = true){
     /* back up and raise the lift */
     chassis.turnToPoint(-47, 10, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(-47, 10, 1000, {.forwards=false});
-    
+
     if(splitScore){
         moveCascadeTo(stack1Neutral, 1000);
 
@@ -385,7 +378,6 @@ void wallPinMovementFarSide(bool splitScore = true){
     /* grab the wall stack */
     chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
     closeClawReg();
-    
 
     /* back up and raise the lift */
     chassis.turnToPoint(-10, -47, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
@@ -396,8 +388,6 @@ void wallPinMovementFarSide(bool splitScore = true){
     chassis.turnToPoint(-17, -47, 500, {.minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(-17, -47, 1000, {}, false);
     openClaw(250);
-    
-
 
     /* ---------- Resetting ---------- */
 
@@ -422,7 +412,7 @@ void wallPinMovementFarSide(bool splitScore = true){
     /* back up and raise the lift */
     chassis.turnToPoint(10, -47, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(10, -47, 1000, {.forwards=false});
-    
+
     if(splitScore){
         moveCascadeTo(stack1Neutral, 1000);
 
@@ -439,7 +429,6 @@ void wallPinMovementFarSide(bool splitScore = true){
     }
 }
 
-
 /* Diagonal Stack Routines */
 
 void diagonalNearSide(){
@@ -450,7 +439,7 @@ void diagonalNearSide(){
     /* Clearing to get alligned for diagonals */
     chassis.turnToPoint(-47, 0, 500, {.forwards=false});
     chassis.moveToPoint(-47, 0, 500, {.forwards=false});
-    
+
     /* grab the first stack and score it */
     chassis.turnToPoint(-30, -16, 1000); /* -30, -16 works fine on Milo's field */
     chassis.moveToPoint(-30, -16, 1000);
@@ -483,7 +472,7 @@ void diagonalNearSide(){
     pros::delay(150);
     openClaw(400);
 }
-    
+
 void diagonalFarSide(){
     double height = stack2Alliance;
     if(chassis.getPose().x < 0){
@@ -492,7 +481,7 @@ void diagonalFarSide(){
     /* Clearing to get alligned for diagonals */
     chassis.turnToPoint(0, -47, 500, {.forwards=false});
     chassis.moveToPoint(0, -47, 500, {.forwards=false});
-    
+
     /* grab the first stack and score it */
     chassis.turnToPoint(-16, -30, 1000); /* -16, -30 works fine on Milo's field */
     chassis.moveToPoint(-16, -30, 1000);
@@ -525,7 +514,6 @@ void diagonalFarSide(){
     pros::delay(150);
     openClaw(400);
 }
-
 
 /* Scoring middle stack */
 
@@ -576,9 +564,8 @@ void middleNearSide(){
 
     chassis.moveToPoint(0, -60, 1000);
     chassis.arcade(0, 0);
-
 }
-    
+
 void middleFarSide(){
     /* Clearing to get alligned for diagonals */
     chassis.turnToPoint(0, -47, 500, {.forwards=false});
@@ -628,8 +615,6 @@ void middleFarSide(){
     chassis.arcade(0, 0);
 }
 
-
-
 /* ---------------------------------------------------------------------------
    Pieces of the routes that get used more than once specifically for Skills
    --------------------------------------------------------------------------- */
@@ -676,8 +661,6 @@ void spinMoveToGoal(int ms = 0){
 /* Skills: backs away from the far side goal to the match loader, grabs a new stack, raises the
    lift to the given height, and backs up at full speed for 0.4 seconds. */
 void spinMoveReverse(double height){
-    // chassis.arcade(-127, 0);
-    // pros::delay(250);
     chassis.turnToPoint(-45, -58, 500, {.forwards = false});
     chassis.moveToPoint(-45, -58, 750, {.forwards=false});
 
@@ -691,7 +674,6 @@ void spinMoveReverse(double height){
     moveCascadeTo(height, 2000);
     chassis.arcade(-127, 0);
     pros::delay(400);
-
 }
 
 /* Drives to the middle goal and scores what the claw is holding. */
@@ -699,7 +681,6 @@ void scoreMiddle(){
     chassis.turnToPoint(-2, -2, 1000);
     chassis.moveToPoint(-2, -2, 2000, {}, false);
     openClaw();
-    
 }
 
 /* ---------------------------------------------------------------------------
@@ -711,7 +692,6 @@ void NearSideAutonOneStack() {
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(-63, 0, 90);
-    
 }
 
 void movementFarSide (){
@@ -719,8 +699,6 @@ void movementFarSide (){
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(0, -63, 0);
-
-    
 }
 
 void SkillsAuton() {
@@ -733,12 +711,9 @@ void SkillsAuton() {
 
     diagonalNearSide();
     // Loop #1 on near side Alliance goal, stack #1
-    skillsFirstGoal(stack3Alliance);
+    skillsFirstGoal(stack5Alliance);
 
-    // Loop #2 on near side Alliance goal, stack #2
-    skillsFirstGoal(stack4Alliance);
-
-    // This grabs from matchloader only the pin, ends at the middle point, stack #3
+    // This grabs from matchloader only the pin, ends at the middle point, stack #2
     resettingForSkillsFirstGoal(justPinAlliance);
 
     // Loop #1 on far side Alliance goal
@@ -748,14 +723,12 @@ void SkillsAuton() {
         //Spin move reverse, ends at the matchloader
         spinMoveReverse(stack1Alliance);
 
-
     // Loop #2 on far side Alliance goal, stack #4
         //Spin move, ends at the goal
         spinMoveToGoal(150);
 
         //Spin move reverse, ends at the matchloader
         spinMoveReverse(stack2Alliance);
-
 
     // Loop #3 on far side Alliance goal, stack #5
         //Spin move, ends at the goal
@@ -770,7 +743,6 @@ void SkillsAuton() {
 
         //Spin move reverse, ends at the matchloader
         spinMoveReverse(justPinMiddle);
-
 
     // Go toggle
     chassis.turnToPoint(-10, -59, 500, {.forwards = false});
@@ -788,75 +760,33 @@ void SkillsAuton() {
     chassis.turnToPoint(0, 0, 1000, {.minSpeed = 127});
     chassis.moveToPoint(0, 0, 1000, {.minSpeed = 127}, false);
     openClaw();
-    // return;
-    // */
 
-    //saving time delete after
-    // chassis.setPose(2.41,-6.18, 270);
-    chassis.turnToPoint(7, 7, 1000, {.forwards = false});
-    chassis.moveToPoint(7, 7, 1000, {.forwards = false});
-    // return ;
-    /* grab the first stack */
-    chassis.turnToPoint(36, 36, 1000, {}, false);
-    // return;
-    // return;
-    // pros::delay(10000);
-    // chassis.moveToPoint(23.5, 23.5, 1000, {.earlyExitRange = 10});
-    closeClawSearching(stack1Middle+2, 0, 2000);
-
-    scoreMiddle();
     return;
-    chassis.moveToPoint(10, 10, 1000, {.forwards = false});
 
-    /* grab the second stack (skipped) */
-    chassis.turnToPoint(36, 36, 1000, {}, false);
-    chassis.moveToPoint(36, 36, 2000);
-    // pros::delay(10000);
-    closeClawSearching(stack2Middle+2);
+//     //saving time delete after
+//     chassis.setPose(2.41,-6.18, 270);
+//     chassis.turnToPoint(7, 7, 1000, {.forwards = false});
+//     chassis.moveToPoint(7, 7, 1000, {.forwards = false});
+//     /* grab the first stack */
+//     chassis.turnToPoint(36, 36, 1000, {}, false);
+//     chassis.moveToPoint(23.5, 23.5, 1000, {.earlyExitRange = 10});
+//     closeClawSearching(stack1Middle+2, 0, 2000);
 
-    scoreMiddle();
+//     scoreMiddle();
 
-    chassis.arcade(0, 0);
-    pros::delay(10);
+//     chassis.moveToPoint(10, 10, 1000, {.forwards = false});
+
+//     /* grab the second stack (skipped) */
+//     chassis.turnToPoint(36, 36, 1000, {}, false);
+//     chassis.moveToPoint(36, 36, 2000);
+//     pros::delay(10000);
+//     closeClawSearching(stack2Middle+2);
+
+//     scoreMiddle();
+
+//     chassis.arcade(0, 0);
+//     pros::delay(10);
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* ---------------------------------------------------------------------------
    Tests and tuning
@@ -868,7 +798,6 @@ void SkillsAuton() {
 void darwin_test() {
     int counter = 0;
     chassis.setPose(0, 0, 0);
-    int secondVar = 0;
     while (frontSensor.get() > 500) {
         chassis.arcade(127, 0);
         counter++;
@@ -889,9 +818,7 @@ void frictiontest() {
     pros::delay(500);
     chassis.arcade(0, 0);
     screenPrint(6, "Final Velocity: %.4f", vertical_rotation_sensor.get_velocity());
-    int count = 0;
     while (vertical_rotation_sensor.get_velocity() > 1) {
-        count++;
         pros::delay(50);
     }
     screenPrint(7, "Time till stop: %.4f seconds",
@@ -921,7 +848,7 @@ void torquetest() {
 }
 
 /* Turns the robot to 90, 180, 270 and back to 0 degrees, waiting 4 seconds between each, to check
-   how well the turning settings work. The driving-straight version below it is switched off. */
+   how well the turning settings work. */
 void tuningPID(){
     chassis.turnToHeading(90, 2000);
     pros::delay(4000);
@@ -930,16 +857,6 @@ void tuningPID(){
     chassis.turnToHeading(270, 2000);
     pros::delay(4000);
     chassis.turnToHeading(0, 2000);
-
-    // chassis.moveToPoint(0,12, 2000);
-    // pros::delay(4000);
-    // chassis.moveToPoint(0,24, 2000);
-    // pros::delay(4000);
-    // chassis.moveToPoint(0,48, 2000);
-    // pros::delay(4000);
-    // chassis.moveToPoint(0,0, 2000, {.forwards=false});
-
-
 }
 
 /* Readings for the turning sensor (IMU) test below, shown on the screen while it runs:
@@ -977,5 +894,4 @@ void spinTest() {
    as the lift height, not the time limit. */
 void testing(){
     closeClawSearching(10000);
-
 }
