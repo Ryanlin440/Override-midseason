@@ -284,6 +284,7 @@ void initialize() {
     toggleMotor.set_brake_mode(pros::E_MOTOR_BRAKE_HOLD);
     // pros::delay(100);
     // claw.set_value(true);
+    isRed=true;
     startAutoToggle();
 
     pros::Task screenTask([&]() {
@@ -466,7 +467,6 @@ void opcontrol() {
     // sensorNoiseTest();
     // ukfCalibration(); // front sensor 6-10 in from a wall, 30 in clear behind; then tools/ukf_tool fit
     ukfEnabled = true;
-    
     // tuneCascadePID(5,80); // blocks ~15 s and L1 does nothing until it's done - only enable to tune
     // tuneAngularPID(90,60);
     // rotationChassisPID();
@@ -581,7 +581,7 @@ void L1Button(){
     //     pros::delay(2000);
     pros::Task clawTask([]() {
         constexpr int    GRAB_DIST_MM = 50; /* close enough to grab right away (mm) */
-        constexpr double CLAW_CLOSE_MS = 50; /* how long the claw takes to actually close (ms) */
+        constexpr double CLAW_CLOSE_MS = 70; /* how long the claw takes to actually close (ms) */
         constexpr int    PREDICT_MAX_MM = 304; /* only guess ahead when the object is this close (about 12 inches) */
         constexpr double MIN_APPROACH = 0.05; /* ignore approach speeds slower than this (m/s); that's just sensor noise */
 
@@ -739,6 +739,7 @@ int toggleSearchRpm() { return (int)(toggleMaxRpm() * kSearchSpeedFrac); }
      "not ours" (no clear color, or an edge) for 150 ms, it also spins again. The short wait stops
      a shaky reading from making it twitch. */
 void startAutoToggle() {
+    
     pros::Task toggleTask([]() {
         enum class State { Idle, Search, Done };
         State state = State::Idle;

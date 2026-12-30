@@ -128,7 +128,7 @@ constexpr int CASCADE_FINAL_PUSH_POWER = 100;
 /* Stops the lift: gently pushes it down near the bottom, holds it still anywhere else. */
 void cascadeIdle();
 /* How high (inches) the lift goes up after the claw grabs something. */
-constexpr double GRAB_LIFT_IN = 2;
+constexpr double GRAB_LIFT_IN = 4;
 
 constexpr float HS_AXLE_DIAMETER = 0.8f; 
 /* Was 2.355. Multiplied by 1.234 after measuring real heights (7.8 -> 9, 15.13 -> 19.5, 18.57 -> 22.5). */
@@ -302,6 +302,8 @@ void openClaw(int lowerMs, bool async);
 
 
 /* The autonomous routes (in autons.cpp). */
-void NearSideAutonOneStack();
 void SkillsAuton();
+void NearOneStack();
+void skillsDriver();
 
+void hueIsRed();

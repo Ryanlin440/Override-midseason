@@ -27,7 +27,8 @@ struct AutonRoute {
 /* Every route the driver can pick from. */
 AutonRoute autons[] = {
     {"Driver", nullptr},
-    {"NearSide Auton", NearSideAutonOneStack},
+    {"Skills Driver", skillsDriver},
+    {"NearSide Auton", NearOneStack},
     {"Skills Auton", SkillsAuton},
     {"Testing", testing},
 };

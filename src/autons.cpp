@@ -281,7 +281,7 @@ void closeClawSearching(double cascadeLift = GRAB_LIFT_IN, int liftDelayMs = 0, 
 void closeClawReg(){
     clawBool = true;
     claw.set_value(clawBool);
-    moveCascadeTo(GRAB_LIFT_IN+2);
+    moveCascadeTo(GRAB_LIFT_IN);
 }
 
 /* Spins the toggle until its color sensor shows our alliance color, or the time runs out, then
@@ -1063,3 +1063,19 @@ void spinTest() {
 void testing(){
     closeClawSearching(10000);
 }
+
+void skillsDriver() {
+    isRed=true;
+    clawBool = true;
+    claw.set_value(clawBool);
+    pros::Task delay([]() {
+        pros::delay(1000);
+        // while(!hueIsRed){
+        //     pros::delay(10);
+        // } 
+        moveCascadeTo(GRAB_LIFT_IN+1);
+    });
+
+    
+}
+//static bool hueIsRed(double hue) { return hue > 350 || hue < 35; }
