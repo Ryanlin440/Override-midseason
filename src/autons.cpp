@@ -626,10 +626,10 @@ void resettingForSkillsFirstGoal(int height){
     chassis.moveToPoint(-40, -58, 750, {.forwards=false});
 
     /* go to the match loader and grab */
-    chassis.turnToPoint(-63, -59, 750);
-    chassis.moveToPoint(-63, -59, 1000, {}, false);
+    chassis.turnToPoint(-63, -58, 750);
+    chassis.moveToPoint(-63, -58, 750, {}, false);
     closeClawReg();
-    pros::delay(200);
+    // pros::delay(200);
 
     /* back up and raise the lift */
     chassis.moveToPoint(-47, -59, 1000, {.forwards = false});
@@ -645,7 +645,7 @@ void skillsFirstGoal(double height){
     /* score */
     chassis.turnToPoint(-45, -30, 500);
     chassis.moveToPoint(-45, -30, 500, {}, false);
-    pros::delay(500);
+    // pros::delay(500);
     openClaw(400);
 }
 
@@ -653,7 +653,7 @@ void skillsFirstGoal(double height){
    and scores. */
 void spinMoveToGoal(int ms = 0){
     chassis.turnToPoint(-28, -48, 800);
-    pros::delay(ms);
+    // pros::delay(ms);
     chassis.moveToPoint(-28, -48, 750, {}, false);
     openClaw(200);
 }
@@ -668,12 +668,13 @@ void spinMoveReverse(double height){
     chassis.turnToPoint(-63, -59, 750);
     chassis.moveToPoint(-63, -59, 750, {}, false);
     closeClawReg();
-    pros::delay(150);
+    // pros::delay(200);
 
-    /* raise the lift and back away */
+    /* back up and raise the lift */
+    chassis.moveToPoint(-47, -59, 1000, {.forwards = false});
+    pros::delay(200);
     moveCascadeTo(height, 2000);
-    chassis.arcade(-127, 0);
-    pros::delay(400);
+    // pros::delay(400);
 }
 
 /* Drives to the middle goal and scores what the claw is holding. */
@@ -709,9 +710,35 @@ void SkillsAuton() {
     claw.set_value(clawBool);
     chassis.setPose(-63, 0, 90);
 
+    wallPinMovementNearSide();
     diagonalNearSide();
+
     // Loop #1 on near side Alliance goal, stack #1
     skillsFirstGoal(stack5Alliance);
+
+    /* NEW MIDDLE STEP*/
+
+    /* back away from goal */
+    chassis.moveToPoint(-40, -58, 750, {.forwards=false});
+
+    /* go to the match loader and grab */
+    chassis.turnToPoint(-63, -58, 750);
+    chassis.moveToPoint(-63, -58, 750, {}, false);
+    closeClawReg();
+    pros::delay(200);
+
+    /* back up and raise the lift */
+    chassis.moveToPoint(-59, -59, 1000, {.forwards = false});
+
+    chassis.turnToPoint(0, 0, 1000);
+    chassis.moveToPoint(0, 0, 2000, {}, false);
+    moveCascadeTo(justPinMiddle, 1000);
+
+    openClaw();
+
+    chassis.moveToPoint(-33, -33, 2000, {.forwards = false});
+
+    /* Middle step completed */
 
     // This grabs from matchloader only the pin, ends at the middle point, stack #2
     resettingForSkillsFirstGoal(justPinAlliance);
@@ -725,24 +752,32 @@ void SkillsAuton() {
 
     // Loop #2 on far side Alliance goal, stack #4
         //Spin move, ends at the goal
-        spinMoveToGoal(150);
+        spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
         spinMoveReverse(stack2Alliance);
 
     // Loop #3 on far side Alliance goal, stack #5
         //Spin move, ends at the goal
-        spinMoveToGoal(350);
+        spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
         spinMoveReverse(stack3Alliance);
 
-    // Loop #4 on far side Alliance goal, stack #6.
+    // Loop #4 on far side Alliance goal, stack #6
         //Spin move, ends at the goal
-        spinMoveToGoal(1000);
+        spinMoveToGoal();
 
         //Spin move reverse, ends at the matchloader
-        spinMoveReverse(justPinMiddle);
+        spinMoveReverse(stack4Alliance);
+
+
+    // Loop #5 on far side Alliance goal, stack #7
+        //Spin move, ends at the goal
+        spinMoveToGoal();
+
+        //Spin move reverse, ends at the matchloader
+        spinMoveReverse(justPinNeutral);
 
     // Go toggle
     chassis.turnToPoint(-10, -59, 500, {.forwards = false});
@@ -751,10 +786,88 @@ void SkillsAuton() {
     // Touch the wall
     // chassis.turnToPoint(0, -75, 500, {.forwards = false, .minSpeed = 127, .earlyExitRange = 3});
     chassis.moveToPoint(0, -75, 500, {.forwards = false}, false);
-    chassis.turnToPoint(20, -2, 500);
     toggleAuto();
 
+
+
+
+
+
+    /* Far Side Auton score sequence */
+
+    /* drive up to the goal */
+    chassis.turnToPoint(0, -61, 500);
+    chassis.moveToPoint(0, -61, 500, {.minSpeed = 127});
+
+    /* score the first pin */
+    chassis.moveToPoint(17, -47, 1000, {}, false);
+    openClaw(400);
+
+    /* back out of the way */
+    chassis.turnToPoint(10, -47, 500, {.forwards=false});
+    chassis.moveToPoint(10, -47, 500, {.forwards=false});
+
+    /* line up for the wall stack */
+    chassis.turnToPoint(20, -61, 500);
+    chassis.moveToPoint(20, -61, 1000, {.earlyExitRange=1});
+
+    /* grab the wall stack */
+    chassis.swingToHeading(170, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
+    closeClawReg();
+
+    /* back up and raise the lift */
+    chassis.turnToPoint(10, -47, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(10, -47, 1000, {.forwards=false});
+    moveCascadeTo(stack1Neutral, 1000);
+
+    /* drive to the goal and score */
+    chassis.turnToPoint(17, -47, 500, {.minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(17, -47, 1000, {}, false);
+    openClaw(250);
+
+    /* ---------- Resetting ---------- */
+
+    /* back out of the way */
+    chassis.turnToPoint(0, -47, 500, {.forwards=false});
+    chassis.moveToPoint(0, -47, 500, {.forwards=false});
+
+    /* ---------- now the same thing the other way ---------- */
+
+    /* Getting in position */
+    chassis.turnToPoint(-10, -47, 500, {.forwards=false});
+    chassis.moveToPoint(-10, -47, 500, {.forwards=false});
+
+    /* line up for the wall stack */
+    chassis.turnToPoint(-20, -61, 500);
+    chassis.moveToPoint(-20, -61, 1000, {.earlyExitRange=1});
+
+    /* grab the wall stack */
+    chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
+    closeClawReg();
+
+    /* back up and raise the lift */
+    chassis.turnToPoint(-10, -47, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(-10, -47, 1000, {.forwards=false});
+
+    moveCascadeTo(stack2Neutral, 1000);
+
+    chassis.turnToPoint(17, -47, 1000);
+    chassis.moveToPoint(17, -47, 1000, {}, false);
+    openClaw(400);
+
+
+    // Clearing
+    chassis.turnToPoint(0, -47, 1000, {.forwards=false});
+    chassis.moveToPoint(0, -47, 1000, {.forwards=false}, false);
+
+    /* End of far side auton */
+
+    
+
+
+
     // Go middle
+    chassis.turnToPoint(20, -2, 500);
     chassis.moveToPoint(20, -2, 2000, {.minSpeed = 127});
 
     chassis.turnToPoint(0, 0, 1000, {.minSpeed = 127});
