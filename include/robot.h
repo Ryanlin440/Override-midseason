@@ -118,10 +118,13 @@ void waitForCascade();
 void stopCascadeMove();
 /* Below this height (inches), the lift is gently pushed down instead of held, so the rubber
    bands can't pop it back up. Above it, the lift just holds still. */
-constexpr float CASCADE_HOLD_DOWN_ZONE_IN = 1.f;
+constexpr float CASCADE_HOLD_DOWN_ZONE_IN = 2.f;
 /* How hard that gentle push is (out of 127). Raise it if the bands still lift it up,
    lower it if the motors get hot. */
 constexpr int CASCADE_HOLD_DOWN_POWER = 15;
+/* How hard a lift move aimed at the bottom pushes for the last stretch (inside the hold-down zone),
+   instead of the PID, which gets too weak near the bottom to beat the rubber bands (out of 127). */
+constexpr int CASCADE_FINAL_PUSH_POWER = 100;
 /* Stops the lift: gently pushes it down near the bottom, holds it still anywhere else. */
 void cascadeIdle();
 /* How high (inches) the lift goes up after the claw grabs something. */
@@ -301,6 +304,4 @@ void openClaw(int lowerMs, bool async);
 /* The autonomous routes (in autons.cpp). */
 void NearSideAutonOneStack();
 void SkillsAuton();
-void FarSideAutonAWP();
-void FarSideAutonNoDiagonal();
 

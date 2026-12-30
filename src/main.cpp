@@ -99,8 +99,8 @@ loc::RobotConfig loc::robotConfig() {
     for (const DistanceSensorEntry& e : DISTANCE_SENSORS) c.sensors.push_back(e.cfg);
     c.odom.verticalWheelRight = vertical_tracking_wheel.getOffset();
     c.odom.horizontalWheelForward = horizontal_tracking_wheel.getOffset();
-    c.sensorLatencyMs = 25;
-    c.imuLeadMs = 0;
+    c.sensorLatencyMs = 0;  /* ukf_tool fit, 2026-12-30 (was 25). Try 10-15 if corrections lag at speed. */
+    c.imuLeadMs = -5;       /* ukf_tool fit, 2026-12-30 (two runs gave -4 and -5) */
     c.loopMs = 10;
     return c;
 }
@@ -277,7 +277,7 @@ void initialize() {
     cascade.set_brake_mode_all(pros::MotorBrake::hold);
 
 
-    toggleSensor.set_led_pwm(100);
+    toggleSensor.set_led_pwm(50);
     pros::delay(200);
     toggleSensor.set_integration_time(opticalRefreshRate);
     toggleSensor.disable_gesture();
@@ -425,6 +425,10 @@ void linearChassisPID(){
 
 /* True while the L1 claw button is moving the lift, so driver control doesn't stop the lift. */
 bool L1Bool = false;
+/* True while the driver holds B or R2 (those also drive the toggle), so the color sorter backs off. */
+bool driverLiftBool = false;
+/* True while the color sorter has a piece in front of its sensor (it's in charge of the toggle then). */
+bool sorterHasPiece = false;
 /* Gives back how much power to use when driving the lift down.
    0 if it's already below zero, a little gentler (-100) when the claw is holding something,
    and full power (-127) when the claw is open. */
@@ -432,13 +436,15 @@ float cascadeDownSpeed(){
     // float a = fmax(0, getCascadeInches());
     // return -120*pow(a,.3);
     if(getCascadeInches() < 0)return 0;
-    if(clawBool) return -100;
+    if(clawBool) return -70;
     return -127;
 }
 /* What the lift does when no one is moving it. Near the bottom, it gently pushes down so the
    rubber bands can't pop it up. Anywhere higher, it stops and the motor brake holds it in place. */
 void cascadeIdle() {
-    if (getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN) cascade.move(-CASCADE_HOLD_DOWN_POWER);
+    if (getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN) {
+        cascade.move(-CASCADE_HOLD_DOWN_POWER); /* only the cascade holds it down; the toggle isn't spun */
+    }
     else cascade.brake();
 }
 /* Driver control. Runs when the driver period starts (or right after initialize() when not on a field).
@@ -525,6 +531,8 @@ void opcontrol() {
         manualToggle();
         double cascadePos = getCascadeInches();
         
+        driverLiftBool = controller.get_digital(pros::E_CONTROLLER_DIGITAL_B)
+                      || controller.get_digital(pros::E_CONTROLLER_DIGITAL_R2);
         if(controller.get_digital(pros::E_CONTROLLER_DIGITAL_B)){
             stopCascadeMove();
             cascade.move(127);
@@ -538,14 +546,17 @@ void opcontrol() {
             } else {
                 cascadeIdle(); // at the bottom: push down gently so it stays there
             }*/
+           stopCascadeMove(); /* cancel any L1 lift move, like B does */
            cascade.move(-127);
-            toggleMotor.move(127);
+           toggleMotor.move(127);
         }
         else{
-            if(!L1Bool)
+            if(!L1Bool){
                 cascadeIdle();
-            if(autoToggleEnabled)
-                toggleMotor.brake();
+                /* Brake the toggle, but leave it alone while the sorter is working on a piece. */
+                if(autoToggleEnabled && !sorterHasPiece)
+                    toggleMotor.brake();
+            }
         }
         
         
@@ -638,7 +649,10 @@ void L1Button(){
             if (lowering) {
                 if (pressed) {
                     L1Bool = true;
-                    if (getCascadeInches() > 0.011) cascade.move(cascadeDownSpeed());
+                    if (getCascadeInches() > 0.011){
+                        cascade.move(cascadeDownSpeed());
+                        toggleMotor.move(-cascadeDownSpeed()); /* opposite sign of cascade, like B/R2/runCascadeMove */
+                    } 
                     else cascadeIdle();
                 } else if (justReleased) {
                     release();
@@ -732,8 +746,8 @@ void startAutoToggle() {
         double stopPos = 0;
         uint32_t stopTime = 0, notOursSince = 0;
         bool gaveUp = false;
-        const int searchRpm = (int)(toggleMaxRpm() * kSearchSpeedFrac);
-
+        // const int searchRpm = (int)(toggleMaxRpm() * kSearchSpeedFrac);
+        const int searchRpm =127;
         while (pickingAuton) pros::delay(20);
 
         while (true) {
@@ -741,7 +755,9 @@ void startAutoToggle() {
                 isRed = !isRed;
             }
 
-            if (!autoToggleEnabled) {
+            /* Back off while the driver runs the toggle by hand, or while a lift move (L1, B, R2) is driving it. */
+            if (!autoToggleEnabled || L1Bool || driverLiftBool) {
+                sorterHasPiece = false;
                 state = State::Idle;
                 gaveUp = false;
                 pros::delay(10);
@@ -749,6 +765,7 @@ void startAutoToggle() {
             }
 
             bool objectPresent = toggleSensor.get_proximity() > kObjectProx;
+            sorterHasPiece = objectPresent;
             double hue = toggleSensor.get_hue();
             bool seesRed = hueIsRed(hue), seesBlue = hueIsBlue(hue);
             bool seesOurs = isRed ? seesRed : seesBlue;
@@ -775,7 +792,7 @@ void startAutoToggle() {
                     break;
 
                 case State::Search:
-                    toggleMotor.move_velocity(searchRpm);
+                    toggleMotor.move(searchRpm);
                     if (seesOurs) {
                         toggleMotor.brake();
                         stopPos = toggleMotor.get_position();

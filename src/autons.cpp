@@ -134,6 +134,7 @@ static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
     waitForCascadeHome();
     cascade_pid.reset();
     uint32_t start = pros::millis();
+    uint32_t stalledSince = 0; /* when the final push stopped moving the lift (0 = it's still moving) */
 
     while (true) {
         if (cascadeOwner != me) return;
@@ -143,15 +144,38 @@ static void runCascadeMove(double targetInches, int timeoutMs, uint32_t me) {
         float output = cascade_pid.update(error);
 
         output = std::clamp(output, -127.0f, 127.0f);
-        cascade.move(output);
 
-        bool atBottom = targetInches <= CASCADE_HOLD_DOWN_ZONE_IN && current_pos_inches <= targetInches;
+        /* Last stretch of a move to the bottom: the PID gets too weak here to beat the rubber
+           bands, so push down at a fixed power instead. If the lift stops moving while pushing
+           (it's on the hardstop but the sensor reads a bit above the target), count it as down. */
+        bool toBottom = targetInches <= CASCADE_HOLD_DOWN_ZONE_IN;
+        bool finalPush = toBottom && current_pos_inches < CASCADE_HOLD_DOWN_ZONE_IN
+                         && current_pos_inches > targetInches;
+        if (finalPush) {
+            output = -CASCADE_FINAL_PUSH_POWER;
+            if (std::abs(cascade.get_actual_velocity()) < 5) {
+                if (stalledSince == 0) stalledSince = pros::millis();
+            } else stalledSince = 0;
+        } else stalledSince = 0;
+        bool stalledAtBottom = stalledSince != 0 && pros::millis() - stalledSince > 150;
+
+        cascade.move(output);
+        toggleMotor.move(-output);
+
+        bool atBottom = toBottom && (current_pos_inches <= targetInches || stalledAtBottom);
         bool atTarget = std::abs(error) < .3 || atBottom;
         if (atTarget || pros::millis() - start > (uint32_t)timeoutMs) {
             cascade.set_brake_mode(pros::MotorBrake::hold);
-            if (targetInches <= CASCADE_HOLD_DOWN_ZONE_IN || getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN)
+            toggleMotor.set_brake_mode(pros::MotorBrake::hold);
+            if (targetInches <= CASCADE_HOLD_DOWN_ZONE_IN || getCascadeInches() < CASCADE_HOLD_DOWN_ZONE_IN){
                 cascade.move(-CASCADE_HOLD_DOWN_POWER);
-            else cascade.move_velocity(0);
+                toggleMotor.brake(); /* only the cascade holds it down; the toggle isn't spun */
+            }
+                
+            else{
+                cascade.brake();
+                toggleMotor.brake();
+            } 
             break;
         }
         pros::delay(10);
