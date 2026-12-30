@@ -569,6 +569,8 @@ void middleNearSide(){
     openClaw(250);
 
     /* get to toggle */
+    chassis.moveToPoint(10, -47, 1000, {.forwards=false});
+    chassis.turnToPoint(0, -63, 500, {.forwards=false});
     chassis.moveToPoint(0, -63, 1000, {.forwards=false});
     toggleAuto();
 
@@ -617,13 +619,14 @@ void middleFarSide(){
     openClaw(250);
 
     /* get to toggle */
+    chassis.moveToPoint(-47, 10, 1000, {.forwards=false});
+    chassis.turnToPoint(-63, 0, 500, {.forwards=false});
     chassis.moveToPoint(-63, 0, 1000, {.forwards=false});
     toggleAuto();
 
     chassis.moveToPoint(-60, 0, 1000);
     chassis.arcade(0, 0);
 }
-
 
 
 
