@@ -303,7 +303,7 @@ void toggleAuto(int timeoutMs = 1000) {
 
 /* Opening movement for all autonomouses */
 
-void wallPinMovementNearSide(bool splitScore = true){
+void wallPinMovementNearSide(bool splitStack = true){
     /* flip the toggle */
     toggleAuto();
     moveCascadeTo(justPinAlliance+1, 900, true);
@@ -362,7 +362,7 @@ void wallPinMovementNearSide(bool splitScore = true){
     chassis.turnToPoint(-47, 10, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(-47, 10, 1000, {.forwards=false});
 
-    if(splitScore){
+    if(splitStack){
         moveCascadeTo(stack1Neutral, 1000);
 
         /* drive to the goal and score */
@@ -378,7 +378,7 @@ void wallPinMovementNearSide(bool splitScore = true){
     }
 }
 
-void wallPinMovementFarSide(bool splitScore = true){
+void wallPinMovementFarSide(bool splitStack = true){
     /* flip the toggle */
     toggleAuto();
     moveCascadeTo(justPinAlliance+1, 900, true);
@@ -437,7 +437,7 @@ void wallPinMovementFarSide(bool splitScore = true){
     chassis.turnToPoint(10, -47, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
     chassis.moveToPoint(10, -47, 1000, {.forwards=false});
 
-    if(splitScore){
+    if(splitStack){
         moveCascadeTo(stack1Neutral, 1000);
 
         /* drive to the goal and score */
@@ -712,20 +712,64 @@ void scoreMiddle(){
    Autonomous routes
    --------------------------------------------------------------------------- */
 
-void NearSideAutonOneStack() {
-       /* starting spot */
+/* Elimination Autonomous Routes */
+void NearOneStack() {
+    /* starting spot */
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(-63, 0, 90);
+    wallPinMovementNearSide(false);
+    diagonalNearSide();
 }
 
-void movementFarSide (){
+void FarOneStack () {
     /* starting spot */
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(0, -63, 0);
+    wallPinMovementFarSide(false);
+    diagonalFarSide();
 }
 
+/* Qualification Autonomous Routes */
+void NearTwoStack() {
+       /* starting spot */
+    clawBool=true;
+    claw.set_value(clawBool);
+    chassis.setPose(-63, 0, 90);
+    wallPinMovementNearSide(true);
+    diagonalNearSide();
+}
+
+void FarTwoStack() {
+    /* starting spot */
+    clawBool=true;
+    claw.set_value(clawBool);
+    chassis.setPose(0, -63, 0);
+    wallPinMovementFarSide(true);
+    diagonalFarSide();
+}
+
+/* AWP Autonomous Routes*/
+void NearAWP() {
+    /* starting spot */
+    clawBool=true;
+    claw.set_value(clawBool);
+    chassis.setPose(-63, 0, 90);
+    wallPinMovementNearSide(true);
+    middleNearSide();
+}
+    
+void FarAWP() {
+    /* starting spot */
+    clawBool=true;
+    claw.set_value(clawBool);
+    chassis.setPose(0, -63, 0);
+    wallPinMovementFarSide(true);
+    middleFarSide();
+}
+
+/* Skills Autonomous Route */
 void SkillsAuton() {
     // /*
     isRed=true;
