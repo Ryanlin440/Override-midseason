@@ -278,7 +278,7 @@ void toggleAuto(int timeoutMs = 1000) {
 }
 
 /* ---------------------------------------------------------------------------
-   Pieces of the routes that get used more than once
+   Pieces of the routes that get used more than once 
    --------------------------------------------------------------------------- */
 
 /* Opening movement for all autonomouses */
@@ -329,7 +329,7 @@ void wallPinMovementNearSide(bool splitScore = true){
 
     /* ---------- now the same thing the other way ---------- */
 
-    /* back out of the way */
+    /* Getting in position */
     chassis.turnToPoint(-47, 10, 500, {.forwards=false});
     chassis.moveToPoint(-47, 10, 500, {.forwards=false});
 
@@ -349,18 +349,17 @@ void wallPinMovementNearSide(bool splitScore = true){
         moveCascadeTo(stack1Neutral, 1000);
 
         /* drive to the goal and score */
-        chassis.turnToPoint(-47, 17, 500, {.minSpeed=100,.earlyExitRange=3});
+        chassis.turnToPoint(-47, 17, 1000);
         chassis.moveToPoint(-47, 17, 1000, {}, false);
         openClaw(250);
     }else{
         moveCascadeTo(stack2Alliance, 1000);
 
-        chassis.turnToPoint(-47, -17, 500, {.minSpeed=100,.earlyExitRange=3});
+        chassis.turnToPoint(-47, -17, 1000);
         chassis.moveToPoint(-47, -17, 1000, {}, false);
         openClaw(400);
     }
 }
-
 
 void wallPinMovementFarSide(bool splitScore = true){
     /* flip the toggle */
@@ -408,7 +407,7 @@ void wallPinMovementFarSide(bool splitScore = true){
 
     /* ---------- now the same thing the other way ---------- */
 
-    /* back out of the way */
+    /* Getting in position */
     chassis.turnToPoint(10, -47, 500, {.forwards=false});
     chassis.moveToPoint(10, -47, 500, {.forwards=false});
 
@@ -428,27 +427,27 @@ void wallPinMovementFarSide(bool splitScore = true){
         moveCascadeTo(stack1Neutral, 1000);
 
         /* drive to the goal and score */
-        chassis.turnToPoint(17, -47, 500, {.minSpeed=100,.earlyExitRange=3});
+        chassis.turnToPoint(17, -47, 1000);
         chassis.moveToPoint(17, -47, 1000, {}, false);
         openClaw(250);
     }else{
         moveCascadeTo(stack2Alliance, 1000);
 
-        chassis.turnToPoint(-17, -47, 500, {.minSpeed=100,.earlyExitRange=3});
+        chassis.turnToPoint(-17, -47, 1000);
         chassis.moveToPoint(-17, -47, 1000, {}, false);
         openClaw(400);
     }
 }
 
 
-
+/* Diagonal Stack Routines */
 
 void diagonalNearSide(){
     double height = stack2Alliance;
     if(chassis.getPose().y < 0){
         height = stack3Alliance;
     }
-    /* Clearing to get allgined for diagonals */
+    /* Clearing to get alligned for diagonals */
     chassis.turnToPoint(-47, 0, 500, {.forwards=false});
     chassis.moveToPoint(-47, 0, 500, {.forwards=false});
     
@@ -490,7 +489,7 @@ void diagonalFarSide(){
     if(chassis.getPose().x < 0){
         height = stack3Alliance;
     }
-    /* Clearing to get allgined for diagonals */
+    /* Clearing to get alligned for diagonals */
     chassis.turnToPoint(0, -47, 500, {.forwards=false});
     chassis.moveToPoint(0, -47, 500, {.forwards=false});
     
@@ -528,16 +527,109 @@ void diagonalFarSide(){
 }
 
 
+/* Scoring middle stack */
+
+void middleNearSide(){
+    /* Clearing to get alligned for diagonals */
+    chassis.turnToPoint(-47, 0, 500, {.forwards=false});
+    chassis.moveToPoint(-47, 0, 500, {.forwards=false});
+
+    /* Grab the middle stack */
+    chassis.turnToPoint(-30, 0, 1000);
+    chassis.moveToPoint(-30, 0, 1000);
+    closeClawSearching(stack1Middle);
+
+    // Get to middle by swinging so we can rotate 90 degress.
+    chassis.moveToPoint(-10, -5, 1000);
+    chassis.swingToHeading(0, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
+    chassis.moveToPoint(0, 0, 500);
+    openClaw(200);
+
+    // Get to last wall stack
+    chassis.turnToPoint(10, -47, 1000, {.forwards=false});
+    chassis.moveToPoint(10, -47, 1000, {.forwards=false});
+
+    /* line up for the wall stack */
+    chassis.turnToPoint(20, -61, 1000);
+    chassis.moveToPoint(20, -61, 1000, {.earlyExitRange=1});
+
+    /* grab the wall stack */
+    chassis.swingToHeading(170, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
+    closeClawReg();
+
+    /* back up and raise the lift */
+    chassis.turnToPoint(10, -47, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(10, -47, 1000, {.forwards=false});
+
+    moveCascadeTo(stack1Neutral, 1000);
+
+    /* drive to the goal and score */
+    chassis.turnToPoint(17, -47, 500, {.minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(17, -47, 1000, {}, false);
+    openClaw(250);
+
+    /* get to toggle */
+    chassis.moveToPoint(0, -63, 1000, {.forwards=false});
+    toggleAuto();
+
+    chassis.moveToPoint(0, -60, 1000);
+    chassis.arcade(0, 0);
+
+}
+    
+void middleFarSide(){
+    /* Clearing to get alligned for diagonals */
+    chassis.turnToPoint(0, -47, 500, {.forwards=false});
+    chassis.moveToPoint(0, -47, 500, {.forwards=false});
+
+    /* Grab the middle stack */
+    chassis.turnToPoint(0, -30, 1000);
+    chassis.moveToPoint(0, -30, 1000);
+    closeClawSearching(stack1Middle);
+
+    // Get to middle by swinging so we can rotate 90 degress.
+    chassis.moveToPoint(-5, -10, 1000);
+    chassis.swingToHeading(90, DriveSide::RIGHT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
+    chassis.moveToPoint(0, 0, 500);
+    openClaw(200);
+
+    // Get to last wall stack
+    chassis.turnToPoint(-47, 10, 1000, {.forwards=false});
+    chassis.moveToPoint(-47, 10, 1000, {.forwards=false});
+
+    /* line up for the wall stack */
+    chassis.turnToPoint(-61, 20, 1000);
+    chassis.moveToPoint(-61, 20, 1000, {.earlyExitRange=1});
+
+    /* grab the wall stack */
+    chassis.swingToHeading(280, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
+    closeClawReg();
+
+    /* back up and raise the lift */
+    chassis.turnToPoint(-47, 10, 500, {.forwards=false, .minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(-47, 10, 1000, {.forwards=false});
+
+    moveCascadeTo(stack1Neutral, 1000);
+
+    /* drive to the goal and score */
+    chassis.turnToPoint(-47, 17, 500, {.minSpeed=100,.earlyExitRange=3});
+    chassis.moveToPoint(-47, 17, 1000, {}, false);
+    openClaw(250);
+
+    /* get to toggle */
+    chassis.moveToPoint(-63, 0, 1000, {.forwards=false});
+    toggleAuto();
+
+    chassis.moveToPoint(-60, 0, 1000);
+    chassis.arcade(0, 0);
+}
 
 
 
 
-
-
-
-
-
-
+/* ---------------------------------------------------------------------------
+   Pieces of the routes that get used more than once specifically for Skills
+   --------------------------------------------------------------------------- */
 
 /* Skills: backs away from the goal, drives to the match loader, grabs a new stack there,
    backs up and raises the lift to the given height. Ends ready to score. */
@@ -611,9 +703,6 @@ void scoreMiddle(){
    Autonomous routes
    --------------------------------------------------------------------------- */
 
-/* Near side route. Does the near side opening (first pin plus two stacks), then drives to the
-   wall, swings in to grab the stack against the wall, backs up, raises the lift and scores it
-   on the alliance goal. */
 void NearSideAutonOneStack() {
        /* starting spot */
     clawBool=true;
@@ -622,168 +711,15 @@ void NearSideAutonOneStack() {
     
 }
 
-/* Far side opening. Starts holding a pin in the claw, flips the toggle to our color, raises the
-   lift, and drops the first pin on the alliance goal. Backs out, swings in to grab a stack from
-   the wall, backs up and scores it on the neutral goal. Then backs up, grabs a second wall stack,
-   and scores it on the alliance goal. The last step (backing away for the middle stack) comes
-   after a "return" and is skipped. */
 void movementFarSide (){
     /* starting spot */
     clawBool=true;
     claw.set_value(clawBool);
     chassis.setPose(0, -63, 0);
 
-    /* flip the toggle */
-    toggleAuto();
-    moveCascadeTo(justPinAlliance+1, 900, true);
-
-    /* drive up to the goal */
-    chassis.turnToPoint(0, -59, 500);
-    chassis.moveToPoint(0, -59, 500, {.minSpeed = 127});
-
-    /* score the first pin */
-    chassis.moveToPoint(-19, -50, 1000, {}, false);
-    openClaw(400);
-
-    /* back out of the way */
-    // chassis.arcade(-127,0);
-    // pros::delay(200);
-    chassis.turnToPoint(-5, -47, 500, {.forwards=false});
-    chassis.moveToPoint(-5, -47, 500, {.forwards=false});
-
-    /* line up for the wall stack */
-    chassis.turnToPoint(-19.5, -61, 500);
-    chassis.moveToPoint(-19.5, -61, 2000, {.earlyExitRange=1});
-
-    /* grab the wall stack */
-    chassis.swingToHeading(190, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=4}, false);
-    closeClawReg();
     
-
-    /* back up and raise the lift */
-    chassis.turnToPoint(0, -51, 500, {.forwards = false});
-    chassis.moveToPoint(0, -51, 500, {.forwards = false});
-    moveCascadeTo(stack1Neutral+2, 1000);
-
-    /* drive to the goal and score */
-    chassis.turnToPoint(20, -53, 500, {.minSpeed=100,.earlyExitRange=3});
-    chassis.moveToPoint(20, -48, 800, {.earlyExitRange=2}, false);
-    openClaw(250);
-    
-
-    /* ---------- now the same thing the other way ---------- */
-
-    chassis.arcade(-127,0);
-    pros::delay(200);
-
-
-    /* line up for the second wall stack */
-    chassis.turnToPoint(20, -59, 500);
-    chassis.moveToPoint(20, -59, 2000, {.earlyExitRange = 1});
-
-    /* grab the wall stack */
-    chassis.swingToHeading(170, DriveSide::RIGHT, 700, {.minSpeed=90,.earlyExitRange=4}, false);
-    closeClawReg();
-
-    /* back up and raise the lift */
-    chassis.turnToPoint(0, -51, 500, {.forwards = false});
-    chassis.moveToPoint(0, -51, 500, {.forwards = false});
-    moveCascadeTo(stack1Alliance, 1000);
-
-    /* drive to the goal and score */
-    chassis.turnToPoint(-21, -47, 500);
-    chassis.moveToPoint(-21, -47, 1000, {}, false);
-    openClaw(400);
-    return;
-    /* back away for the middle stack (skipped) */
-    chassis.moveToPoint(-9, -47, 500, {.forwards = false});
-}
-/* Far side route for the win point. Right now it only runs the far side opening and then stops.
-   Everything after the first "return" (grabbing the middle stack and more) is skipped. */
-void FarSideAutonAWP() {
-    /* starting spot */
-    clawBool=true;
-    claw.set_value(clawBool);
-    chassis.setPose(0, -63, 0);
-
-    movementFarSide();
-    return;
-    /* grab the middle stack (skipped) */
-    chassis.turnToPoint(-21, -27, 500);
-    chassis.moveToPoint(-21, -27, 500, {.earlyExitRange=1});
-    closeClawSearching(stack1Neutral);
-    moveCascadeTo(stack2Alliance);
-    chassis.turnToPoint(-24, -41, 500);
-    pros::delay(200);
-    chassis.moveToPoint(-24, -41, 1000);
-    openClaw(200);
-    pros::delay(100);
-
-    chassis.arcade(-127,0);
-    pros::delay(10);
-    return;
-    chassis.turnToPoint(-38, -39, 500);
-    chassis.moveToPoint(-38, -39, 1000);
-    closeClawSearching(stack2Alliance);
-    chassis.turnToPoint(-30, -47, 500);
-    pros::delay(500);
-    chassis.moveToPoint(-30, -47, 1000);
-    pros::delay(200);
-    openClaw(400);
-
-}
-/* Far side route that goes for the far wall. Runs the far side opening, then drives up to the far
-   wall, swings in to grab the stack there, raises the lift and scores it on the last goal, and
-   backs off for a moment. The toggle step after the "return" is skipped. */
-void FarSideAutonNoDiagonal(){
-    /* starting spot */
-    clawBool=true;
-    claw.set_value(clawBool);
-    chassis.setPose(0, -63, 0);
-
-    movementFarSide();
-
-    /* drive to the far wall stack */
-    chassis.turnToPoint(-58, 17, 500);
-    chassis.moveToPoint(-58, 17, 2500);
-
-    /* grab the wall stack */
-    chassis.swingToHeading(300, DriveSide::LEFT, 500, {.minSpeed=90,.earlyExitRange=5}, false);
-    closeClawReg();
-
-    chassis.turnToPoint(-50, 9, 500);
-    moveCascadeTo(stack1Neutral);
-    chassis.moveToPoint(-50, 9, 500);
-
-    /* drive to the last goal and score */
-    chassis.turnToPoint(-45, 18, 500);
-    chassis.moveToPoint(-45, 18, 2000, {.earlyExitRange=2}, false);
-    openClaw(400);
-
-
-    /* back off (the toggle part after this is skipped) */
-    // chassis.swingToHeading(90, DriveSide::LEFT, 300, {.maxSpeed=127});
-    chassis.arcade(-127,0);
-    pros::delay(120);
-    return;
-    chassis.moveToPoint(-70, 0, 1000, {.forwards = false, .minSpeed = 127});
-    toggleAuto(1000);
-    // pros::delay(450);
-    /* drive away from the toggle */
-    chassis.arcade(127,0);
-    pros::delay(100);
-    chassis.arcade(0,0);
-
 }
 
-/* Skills route (red alliance). Does the near side opening, then scores two more stacks from the
-   match loader on the near side alliance goal, and grabs a pin from the match loader. Then does
-   four "spin move" round trips between the match loader and the far side alliance goal, scoring
-   a stack each time. Next it backs to the wall, flips the toggle, drives to the middle and scores.
-   Last, it grabs a stack near the middle and scores it on the middle goal. Everything after that
-   "return" (a second middle stack) is skipped.
-   The step notes inside the first half are left as // notes on purpose: that half can be
-   switched off as one block, and other comment marks inside it would break that. */
 void SkillsAuton() {
     // /*
     isRed=true;
@@ -880,6 +816,44 @@ void SkillsAuton() {
     chassis.arcade(0, 0);
     pros::delay(10);
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /* ---------------------------------------------------------------------------
    Tests and tuning
